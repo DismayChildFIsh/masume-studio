@@ -1,0 +1,453 @@
+import { CommandRegistry } from '../master/commands/index.js';
+import { SpriteCatalog } from '../master/sprites/index.js';
+import { getAvailableVariables } from './tree-ops.js';
+import type {
+  ArgType,
+  ArgValue,
+  CommandNode,
+  CommandParamSpec,
+  ComparisonSymbol,
+  Diagnostic,
+  GamepadButton,
+  OperatorSymbol,
+  Project,
+  ScopedVariableInfo,
+} from './types.js';
+
+const VALID_OPERATORS = new Set<OperatorSymbol>(['+', '-', '*', '/', '%']);
+const VALID_COMPARISONS = new Set<ComparisonSymbol>([
+  '==',
+  '!=',
+  '>',
+  '<',
+  '>=',
+  '<=',
+]);
+const VALID_GAMEPAD_BUTTONS = new Set<GamepadButton>([
+  'A',
+  'B',
+  'Up',
+  'Down',
+  'Left',
+  'Right',
+]);
+
+const MAX_STRING_LENGTH = 50;
+const MIN_NUMBER = -9999;
+const MAX_NUMBER = 9999;
+
+/**
+ * プロジェクト全体の静的検証を実行し、問題タブ表示および再生可否判定用の診断一覧を返します。
+ * - エラー（severity: 'error'）が1件以上ある場合はゲーム再生不可
+ * - 警告（severity: 'warning'）のみの場合はゲーム再生可能
+ */
+export function validateProject(project: Project): readonly Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+
+  // 定義（define）ノードの索引と、使用状況の追跡セットを事前構築
+  const defineMap = new Map<string, CommandNode>();
+  for (const cmd of project.commands) {
+    if (cmd.commandId === 'define') {
+      defineMap.set(cmd.id, cmd);
+    }
+  }
+  const calledDefineIds = new Set<string>();
+  const usedVariableIds = new Set<string>();
+
+  const visitList = (
+    nodes: readonly CommandNode[],
+    ancestors: readonly CommandNode[],
+  ): void => {
+    const isTopLevel = ancestors.length === 0;
+    const isInsideLoop = ancestors.some(
+      (a) => a.commandId === 'loop' || a.commandId === 'repeat',
+    );
+    const enclosingDefine = ancestors.find((a) => a.commandId === 'define');
+    const isInsideDefine = enclosingDefine !== undefined;
+
+    const availableVars = getAvailableVariables(project, ancestors);
+    const varMap = new Map<string, ScopedVariableInfo>(
+      availableVars.map((v) => [v.id, v]),
+    );
+
+    for (const node of nodes) {
+      // 1. コマンド種別の存在チェックと配置制約チェック
+      if (CommandRegistry.isOriginalCallId(node.commandId)) {
+        if (isTopLevel) {
+          diagnostics.push({
+            severity: 'error',
+            nodeId: node.id,
+            commandId: node.commandId,
+            message: '自作コマンド呼び出しはイベントや定義の内部にのみ配置できます。',
+            target: 'node',
+          });
+        }
+        const defId = CommandRegistry.extractDefineId(node.commandId);
+        if (defId) {
+          calledDefineIds.add(defId);
+        }
+        const defNode = defId ? defineMap.get(defId) : undefined;
+        if (!defNode) {
+          diagnostics.push({
+            severity: 'error',
+            nodeId: node.id,
+            commandId: node.commandId,
+            message: '呼び出し先のオリジナル定義が見つかりません。',
+            target: 'node',
+          });
+        } else {
+          const returnCount = Math.max(0, Math.floor(defNode.returnCount ?? 0));
+          if (returnCount > 0) {
+            validateReturnTargets(node, returnCount, varMap, diagnostics);
+          }
+        }
+      } else if (CommandRegistry.isBuiltinId(node.commandId)) {
+        const spec = CommandRegistry.getSpec(node.commandId);
+        if (spec) {
+          if (spec.placement === 'top-only' && !isTopLevel) {
+            diagnostics.push({
+              severity: 'error',
+              nodeId: node.id,
+              commandId: node.commandId,
+              message: `「${spec.name}」は最上位にのみ配置できます。`,
+              target: 'node',
+            });
+          } else if (spec.placement !== 'top-only' && isTopLevel) {
+            diagnostics.push({
+              severity: 'error',
+              nodeId: node.id,
+              commandId: node.commandId,
+              message: `「${spec.name}」は最上位には配置できません。`,
+              target: 'node',
+            });
+          } else if (spec.placement === 'loop-only' && !isInsideLoop) {
+            diagnostics.push({
+              severity: 'error',
+              nodeId: node.id,
+              commandId: node.commandId,
+              message: `「${spec.name}」は繰り返しコマンドの内部にのみ配置できます。`,
+              target: 'node',
+            });
+          } else if (spec.placement === 'define-only' && !isInsideDefine) {
+            diagnostics.push({
+              severity: 'error',
+              nodeId: node.id,
+              commandId: node.commandId,
+              message: `「${spec.name}」はオリジナル定義の内部にのみ配置できます。`,
+              target: 'node',
+            });
+          }
+        }
+      } else {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `未対応のコマンドIDです: ${String(node.commandId)}`,
+          target: 'node',
+        });
+      }
+
+      // 変数使用状況の記録（引数および戻り値格納先）
+      for (const arg of node.arguments) {
+        if (arg && arg[0] === 'Variable') {
+          usedVariableIds.add(arg[1]);
+        }
+      }
+      for (const rt of node.returnTargets ?? []) {
+        if (rt && rt[0] === 'Variable') {
+          usedVariableIds.add(rt[1]);
+        }
+      }
+
+      // 2. パラメータ（arguments）の検証
+      const paramSpecs = CommandRegistry.resolveParams(
+        node,
+        project,
+        enclosingDefine,
+      );
+      for (let i = 0; i < paramSpecs.length; i++) {
+        const paramSpec = paramSpecs[i];
+        if (!paramSpec) continue;
+        const argVal = node.arguments[i] ?? null;
+        validateArgument(node, i, argVal, paramSpec, varMap, diagnostics);
+      }
+
+      // 3. 子スロットの再帰検証
+      const nextAncestors = [...ancestors, node];
+      if (node.slots.body) {
+        visitList(node.slots.body, nextAncestors);
+      }
+      if (node.slots.elseBody) {
+        visitList(node.slots.elseBody, nextAncestors);
+      }
+    }
+  };
+
+  visitList(project.commands, []);
+
+  // 4. どこからも呼ばれていないオリジナル定義（define）の警告
+  for (const [defId, defNode] of defineMap) {
+    if (!calledDefineIds.has(defId)) {
+      const nameArg = defNode.arguments[0];
+      const defName =
+        nameArg && nameArg[0] === 'String' && nameArg[1].trim()
+          ? nameArg[1].trim()
+          : '(名称未設定)';
+      diagnostics.push({
+        severity: 'warning',
+        nodeId: defNode.id,
+        commandId: defNode.commandId,
+        message: `定義「${defName}」はどこからも呼び出されていません。`,
+        target: 'node',
+      });
+    }
+  }
+
+  // 5. 未使用の定義ローカル変数の警告
+  for (const def of defineMap.values()) {
+    const defNameArg = def.arguments[0];
+    const defName =
+      defNameArg && defNameArg[0] === 'String' && defNameArg[1].trim()
+        ? defNameArg[1].trim()
+        : '(名称未設定)';
+    for (const lv of def.localVars ?? []) {
+      if (!usedVariableIds.has(lv.id)) {
+        const disp = lv.name.startsWith('_') ? lv.name : `_${lv.name || 'ローカル変数'}`;
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: def.id,
+          commandId: 'define',
+          message: `定義「${defName}」のローカル変数「${disp}」はどこからも使用されていません。`,
+          target: 'variable',
+          variableId: lv.id,
+        });
+      }
+    }
+  }
+
+  // 6. どこからも使用されていないプロジェクト変数の警告
+  for (const v of project.variables) {
+    if (!usedVariableIds.has(v.id)) {
+      const varName = v.name.trim() ? v.name : '(名称未設定)';
+      diagnostics.push({
+        severity: 'warning',
+        nodeId: '',
+        commandId: 'define',
+        message: `プロジェクト変数「${varName}」はどこからも使用されていません。`,
+        target: 'variable',
+        variableId: v.id,
+      });
+    }
+  }
+
+  return diagnostics;
+}
+
+/**
+ * 診断結果の中に再生を阻害するエラー（error）が含まれるかを返します。
+ */
+export function hasBlockingErrors(diagnostics: readonly Diagnostic[]): boolean {
+  return diagnostics.some((d) => d.severity === 'error');
+}
+
+function validateReturnTargets(
+  node: CommandNode,
+  returnCount: number,
+  varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  diagnostics: Diagnostic[],
+): void {
+  const targets = node.returnTargets ?? [];
+  for (let i = 0; i < returnCount; i++) {
+    const target = targets[i] ?? null;
+    if (!target) {
+      // 未設定のスロットは受け取らずに破棄するためエラーにしない
+      continue;
+    }
+
+    const varInfo = varMap.get(target[1]);
+    if (!varInfo) {
+      diagnostics.push({
+        severity: 'error',
+        nodeId: node.id,
+        commandId: node.commandId,
+        message: `戻り値${i + 1}の格納先に指定された変数が存在しないかスコープ外です。`,
+        target: 'returnTarget',
+        argIndex: i,
+      });
+      continue;
+    }
+
+    if (varInfo.readOnly) {
+      diagnostics.push({
+        severity: 'error',
+        nodeId: node.id,
+        commandId: node.commandId,
+        message: `読取専用の変数「${varInfo.name}」には戻り値${i + 1}を代入できません。`,
+        target: 'returnTarget',
+        argIndex: i,
+      });
+    }
+  }
+}
+
+function validateArgument(
+  node: CommandNode,
+  argIndex: number,
+  arg: ArgValue | null,
+  spec: CommandParamSpec,
+  varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  diagnostics: Diagnostic[],
+): void {
+  if (arg === null) {
+    diagnostics.push({
+      severity: spec.warnOnlyWhenUnset ? 'warning' : 'error',
+      nodeId: node.id,
+      commandId: node.commandId,
+      message: spec.warnOnlyWhenUnset
+        ? `「${spec.name}」が設定されていません。`
+        : `引数「${spec.name}」が未設定です。`,
+      target: 'arg',
+      argIndex,
+    });
+    return;
+  }
+
+  const [argType, rawValue] = arg;
+
+  if (!spec.allowedTypes.includes(argType as ArgType)) {
+    diagnostics.push({
+      severity: 'error',
+      nodeId: node.id,
+      commandId: node.commandId,
+      message: `引数「${spec.name}」に許可されていない型（${argType}）が指定されています。`,
+      target: 'arg',
+      argIndex,
+    });
+    return;
+  }
+
+  switch (argType) {
+    case 'String': {
+      if (typeof rawValue !== 'string' || rawValue.length > MAX_STRING_LENGTH) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `「${spec.name}」は50文字以内の文字列である必要があります。`,
+          target: 'arg',
+          argIndex,
+        });
+      } else if (spec.warnOnlyWhenUnset && rawValue.trim().length === 0) {
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `「${spec.name}」が空欄です。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Number': {
+      if (
+        typeof rawValue !== 'number' ||
+        !Number.isFinite(rawValue) ||
+        rawValue < MIN_NUMBER ||
+        rawValue > MAX_NUMBER
+      ) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」は ${MIN_NUMBER}〜${MAX_NUMBER} の数値である必要があります。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Variable': {
+      const varInfo = varMap.get(rawValue);
+      if (!varInfo) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に指定された変数が存在しないかスコープ外です。`,
+          target: 'arg',
+          argIndex,
+        });
+      } else if (spec.rejectReadOnly && varInfo.readOnly) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `読取専用の変数「${varInfo.name}」は「${spec.name}」に指定できません。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Operator': {
+      if (!VALID_OPERATORS.has(rawValue)) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に不正な演算子が指定されています。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Comparison': {
+      if (!VALID_COMPARISONS.has(rawValue)) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に不正な比較演算子が指定されています。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Sprite': {
+      if (!SpriteCatalog.has(rawValue)) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に未登録の画像ID（${rawValue}）が指定されています。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'Gamepad': {
+      if (!VALID_GAMEPAD_BUTTONS.has(rawValue)) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に不正なボタンが指定されています。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+  }
+}

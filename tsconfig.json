@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "target": "esnext", // または "es2025" にしてワーニングを回避
+    "module": "esnext",
+    "lib": ["ESNext", "DOM"], // ES2026相当の最新API型定義を含める
+    "types": ["vite/client"],
+    "allowArbitraryExtensions": true,
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+
+    /* Linting */
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src"]
+}
