@@ -357,6 +357,31 @@ export class HelpModal {
     );
     body.appendChild(tipsSec);
 
+    const linkSec = el("div", { className: "help-section" });
+    linkSec.appendChild(
+      el("div", { className: "help-section-title" }, "関連リンク"),
+    );
+    const githubLink = el(
+      "a",
+      { className: "help-sample-link" },
+      el(
+        "div",
+        undefined,
+        el("div", { className: "help-sample-title" }, "GitHub リポジトリ"),
+        el(
+          "div",
+          { className: "help-sample-desc" },
+          "https://github.com/DismayChildFIsh/masume-studio",
+        ),
+      ),
+      el("span", { className: "help-sample-arrow" }, "開く →"),
+    );
+    githubLink.href = "https://github.com/DismayChildFIsh/masume-studio";
+    githubLink.target = "_blank";
+    githubLink.rel = "noopener noreferrer";
+    linkSec.appendChild(githubLink);
+    body.appendChild(linkSec);
+
     return body;
   }
 
