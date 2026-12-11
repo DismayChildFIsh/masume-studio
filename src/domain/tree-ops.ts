@@ -9,9 +9,56 @@ import type {
   Project,
   ScopedVariableInfo,
   SlotKey,
+  Variable,
 } from './types.js';
 
 const ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const MAX_VARIABLE_NAME_LENGTH = 50;
+
+/**
+ * 変数名の末尾に半角数字の連番を付与（既存の末尾半角数字は +1）します。
+ * 全角数字は数値として扱わず、そのまま末尾に `1` を付与します。
+ * 例: "変数A" -> "変数A1", "変数A1" -> "変数A2", "変数B１" -> "変数B１1"
+ */
+export function nextSequentialVariableName(
+  name: string,
+  existingNames: ReadonlySet<string> = new Set(),
+): string {
+  const match = /^(.*?)([0-9]+)$/.exec(name);
+  const prefix = match ? (match[1] ?? '') : name;
+  const digits = match ? (match[2] ?? '0') : '';
+  let nextNum = match ? Number(digits) + 1 : 1;
+  const padLen =
+    match && digits.length > 1 && digits.startsWith('0') ? digits.length : 0;
+
+  while (true) {
+    const numStr =
+      padLen > 0
+        ? String(nextNum).padStart(padLen, '0')
+        : String(nextNum);
+    const maxPrefixLen = Math.max(0, MAX_VARIABLE_NAME_LENGTH - numStr.length);
+    const candidate = `${prefix.slice(0, maxPrefixLen)}${numStr}`;
+    if (!existingNames.has(candidate)) {
+      return candidate;
+    }
+    nextNum += 1;
+  }
+}
+
+/**
+ * 既存の変数を複製した新しい Variable を生成します（IDは新規発行・初期値と読取専用設定を継承）。
+ */
+export function createCopiedVariable(
+  source: Variable,
+  existingNames: ReadonlySet<string> = new Set(),
+): Variable {
+  return {
+    id: `v_${generateId()}`,
+    name: nextSequentialVariableName(source.name, existingNames),
+    initial: source.initial,
+    readOnly: source.readOnly,
+  };
+}
 const ID_LENGTH = 10;
 
 /**

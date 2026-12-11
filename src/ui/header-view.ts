@@ -156,12 +156,16 @@ export class HeaderView {
           type: 'button',
           ariaLabel: 'コピー',
           disabled:
-            snapshot.project.commands.length === 0 ||
-            snapshot.mode.kind === 'paste',
+            snapshot.mode.kind === 'paste' ||
+            (this.activeTab === 'variables'
+              ? snapshot.project.variables.length === 0
+              : snapshot.project.commands.length === 0),
           onClick: () => {
             this.closeMenu();
             if (snapshot.mode.kind === 'copy') {
               this.store.cancelMode();
+            } else if (this.activeTab === 'variables') {
+              this.store.enterVariableCopyMode();
             } else {
               this.setActiveTab('commands');
               this.store.enterCopyMode();

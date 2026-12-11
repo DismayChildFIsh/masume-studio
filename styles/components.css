@@ -60,6 +60,27 @@ textarea:focus {
   gap: 6px;
 }
 
+.top-header {
+  position: relative;
+}
+
+.play-restart-label {
+  display: none;
+  font-size: 13px;
+}
+
+@media (min-width: 560px) {
+  .play-header-center {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .play-restart-label {
+    display: inline;
+  }
+}
+
 /* タブバー */
 .tab-list {
   display: flex;

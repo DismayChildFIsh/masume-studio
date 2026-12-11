@@ -1,5 +1,6 @@
 import {
   cloneCommandsForPaste,
+  createCopiedVariable,
   collectAncestorIds,
   deleteCommand,
   deleteVariable,
@@ -22,6 +23,7 @@ import {
   CopySelectModeState,
   NormalModeState,
   PasteModeState,
+  VariableCopySelectModeState,
   type EditorModeState,
 } from './editor-modes.js';
 import { HistoryManager } from './history-manager.js';
@@ -284,6 +286,21 @@ export class ProjectStore {
     this.notify('mode');
   }
 
+  /** 変数タブのコピー選択モードへ移行します */
+  enterVariableCopyMode(): void {
+    if (this.mode.kind === 'copy') return;
+    this.selectedNodeId = null;
+    this.mode = new VariableCopySelectModeState();
+    this.notify('mode');
+  }
+
+  /** 変数コピー選択モード中に変数行のチェック状態をトグルします */
+  toggleVariableCopySelection(varId: string): void {
+    if (!(this.mode instanceof VariableCopySelectModeState)) return;
+    this.mode = this.mode.toggleSelection(varId);
+    this.notify('mode');
+  }
+
   /** コマンド行タップ時の振る舞いを現在のモードに応じて処理します */
   tapCommandRow(nodeId: string): void {
     if (this.mode instanceof CopySelectModeState) {
@@ -310,6 +327,28 @@ export class ProjectStore {
 
   /** コピー選択を確定し、最上位なら即時複製・階層内ならペーストモードへ移行します */
   confirmCopyMode(): void {
+    if (this.mode instanceof VariableCopySelectModeState) {
+      const selectedIds = this.mode.selectedIds;
+      const selectedVars = this.project.variables.filter((v) =>
+        selectedIds.has(v.id),
+      );
+      if (selectedVars.length === 0) return;
+
+      const usedNames = new Set(this.project.variables.map((v) => v.name));
+      const clonedVars = selectedVars.map((v) => {
+        const copied = createCopiedVariable(v, usedNames);
+        usedNames.add(copied.name);
+        return copied;
+      });
+      this.mode = new NormalModeState();
+      this.dispatch((prev) => ({
+        ...prev,
+        variables: [...prev.variables, ...clonedVars],
+      }));
+      this.notify('mode');
+      return;
+    }
+
     if (!(this.mode instanceof CopySelectModeState)) return;
     const outcome = this.mode.confirm(this.project);
 

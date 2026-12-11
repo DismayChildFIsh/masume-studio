@@ -1,17 +1,13 @@
-import type { GamepadButton, Project } from "../domain/types.js";
-import { BOARD_GRID_SIZE } from "../engine/board-state.js";
+import type { GamepadButton, Project } from '../domain/types.js';
+import { BOARD_GRID_SIZE } from '../engine/board-state.js';
 import {
   GameRunner,
   type RunnerErrorInfo,
   type RunnerStatus,
-} from "../engine/game-runner.js";
-import {
-  encodeProjectToHash,
-  MAX_SHARE_BYTES,
-  shareProjectUrl,
-} from "../io/url-share.js";
-import { CanvasRenderer } from "../renderer/canvas-renderer.js";
-import { clearElement, el } from "./dom-helpers.js";
+} from '../engine/game-runner.js';
+import { encodeProjectToHash, MAX_SHARE_BYTES, shareProjectUrl } from '../io/url-share.js';
+import { CanvasRenderer } from '../renderer/canvas-renderer.js';
+import { clearElement, el } from './dom-helpers.js';
 
 export interface PlayViewCallbacks {
   readonly onExitPlay: () => void;
@@ -21,18 +17,18 @@ export interface PlayViewCallbacks {
 }
 
 const KEY_TO_BUTTON: Readonly<Record<string, GamepadButton>> = {
-  ArrowUp: "Up",
-  KeyW: "Up",
-  ArrowDown: "Down",
-  KeyS: "Down",
-  ArrowLeft: "Left",
-  KeyA: "Left",
-  ArrowRight: "Right",
-  KeyD: "Right",
-  KeyJ: "A",
-  KeyZ: "A",
-  KeyK: "B",
-  KeyX: "B",
+  ArrowUp: 'Up',
+  KeyW: 'Up',
+  ArrowDown: 'Down',
+  KeyS: 'Down',
+  ArrowLeft: 'Left',
+  KeyA: 'Left',
+  ArrowRight: 'Right',
+  KeyD: 'Right',
+  KeyJ: 'A',
+  KeyZ: 'A',
+  KeyK: 'B',
+  KeyX: 'B',
 };
 
 /**
@@ -48,7 +44,7 @@ export class PlayView {
   private readonly renderer: CanvasRenderer;
   private readonly runner: GameRunner;
   private currentProject: Project | null = null;
-  private runnerStatus: RunnerStatus = "idle";
+  private runnerStatus: RunnerStatus = 'idle';
 
   private activeDpadPointerId: number | null = null;
   private activeDpadDir: GamepadButton | null = null;
@@ -110,36 +106,57 @@ export class PlayView {
 
   private renderHeader(): void {
     clearElement(this.headerEl);
-    const isPaused = this.runnerStatus === "paused";
-    const isIdle = this.runnerStatus === "idle";
+    const isPaused = this.runnerStatus === 'paused';
+    const isIdle = this.runnerStatus === 'idle';
 
     const leftGroup = el(
-      "div",
-      { className: "header-group" },
+      'div',
+      { className: 'header-group' },
       el(
-        "button",
+        'button',
         {
-          className: "icon-btn",
-          type: "button",
-          ariaLabel: "エディタへ戻る",
+          className: 'icon-btn',
+          type: 'button',
+          ariaLabel: 'エディタへ戻る',
           onClick: () => {
             this.close();
             this.callbacks.onExitPlay();
           },
         },
-        "← 戻る",
+        '← 戻る',
+      ),
+    );
+
+    const centerGroup = el(
+      'div',
+      { className: 'header-group play-header-center' },
+      el(
+        'button',
+        {
+          className: 'icon-btn play-restart-btn',
+          type: 'button',
+          ariaLabel: '最初からやり直す',
+          disabled: this.currentProject === null,
+          onClick: () => {
+            if (!this.currentProject) return;
+            this.clearPadVisualState();
+            void this.runner.start(this.currentProject);
+          },
+        },
+        '↻',
+        el('span', { className: 'play-restart-label' }, 'リスタート'),
       ),
     );
 
     const rightGroup = el(
-      "div",
-      { className: "header-group" },
+      'div',
+      { className: 'header-group' },
       el(
-        "button",
+        'button',
         {
-          className: "icon-btn",
-          type: "button",
-          ariaLabel: isIdle ? "再生" : isPaused ? "再開" : "一時停止",
+          className: 'icon-btn',
+          type: 'button',
+          ariaLabel: isIdle ? '再生' : isPaused ? '再開' : '一時停止',
           onClick: () => {
             if (isIdle && this.currentProject) {
               void this.runner.start(this.currentProject);
@@ -150,64 +167,49 @@ export class PlayView {
             }
           },
         },
-        isIdle || isPaused ? "▶" : "Ⅱ",
+        isIdle || isPaused ? '▶' : 'Ⅱ',
       ),
       el(
-        "button",
+        'button',
         {
-          className: "icon-btn",
-          type: "button",
-          ariaLabel: "最初からやり直す",
-          disabled: this.currentProject === null,
-          onClick: () => {
-            if (!this.currentProject) return;
-            this.clearPadVisualState();
-            void this.runner.start(this.currentProject);
-          },
-        },
-        "↻",
-      ),
-      el(
-        "button",
-        {
-          className: `icon-btn${this.renderer.isGridVisible() ? " is-active" : ""}`,
-          type: "button",
-          ariaLabel: "グリッド表示",
+          className: `icon-btn${this.renderer.isGridVisible() ? ' is-active' : ''}`,
+          type: 'button',
+          ariaLabel: 'グリッド表示',
           onClick: () => {
             this.renderer.setGridVisible(!this.renderer.isGridVisible());
             this.renderer.render(this.runner.getBoard());
             this.renderHeader();
           },
         },
-        "▦",
+        '▦',
       ),
       el(
-        "button",
+        'button',
         {
-          className: "icon-btn",
-          type: "button",
-          ariaLabel: "共有",
+          className: 'icon-btn',
+          type: 'button',
+          ariaLabel: '共有',
           onClick: () => void this.handleShare(),
         },
-        "🔗",
+        '🔗',
       ),
       el(
-        "button",
+        'button',
         {
-          className: "icon-btn",
-          type: "button",
-          ariaLabel: "ヘルプ",
+          className: 'icon-btn',
+          type: 'button',
+          ariaLabel: 'ヘルプ',
           onClick: () => this.callbacks.onOpenHelp?.(),
         },
-        "？",
+        '？',
       ),
     );
 
-    this.headerEl.append(leftGroup, rightGroup);
+    this.headerEl.append(leftGroup, centerGroup, rightGroup);
   }
 
   private bindCanvasTap(): void {
-    this.canvasEl.addEventListener("pointerdown", (ev) => {
+    this.canvasEl.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       const rect = this.canvasEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
@@ -231,21 +233,23 @@ export class PlayView {
     this.dpadBtnEls.clear();
     this.abBtnEls.clear();
 
-    const dpadArea = el("div", { className: "dpad-area" });
-    const upEl = el("div", { className: "dpad-btn dpad-up" }, "▲");
-    const leftEl = el("div", { className: "dpad-btn dpad-left" }, "◀");
-    const centerEl = el("div", { className: "dpad-center" });
-    const rightEl = el("div", { className: "dpad-btn dpad-right" }, "▶");
-    const downEl = el("div", { className: "dpad-btn dpad-down" }, "▼");
+    const dpadArea = el('div', { className: 'dpad-area' });
+    const upEl = el('div', { className: 'dpad-btn dpad-up' }, '▲');
+    const leftEl = el('div', { className: 'dpad-btn dpad-left' }, '◀');
+    const centerEl = el('div', { className: 'dpad-center' });
+    const rightEl = el('div', { className: 'dpad-btn dpad-right' }, '▶');
+    const downEl = el('div', { className: 'dpad-btn dpad-down' }, '▼');
 
-    this.dpadBtnEls.set("Up", upEl);
-    this.dpadBtnEls.set("Left", leftEl);
-    this.dpadBtnEls.set("Right", rightEl);
-    this.dpadBtnEls.set("Down", downEl);
+    this.dpadBtnEls.set('Up', upEl);
+    this.dpadBtnEls.set('Left', leftEl);
+    this.dpadBtnEls.set('Right', rightEl);
+    this.dpadBtnEls.set('Down', downEl);
 
     dpadArea.append(upEl, leftEl, centerEl, rightEl, downEl);
 
-    const resolveDirection = (ev: PointerEvent): GamepadButton | null => {
+    const resolveDirection = (
+      ev: PointerEvent,
+    ): GamepadButton | null => {
       const rect = dpadArea.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -253,25 +257,25 @@ export class PlayView {
       const dy = ev.clientY - cy;
       if (dx * dx + dy * dy < 100) return null;
       if (Math.abs(dx) > Math.abs(dy)) {
-        return dx > 0 ? "Right" : "Left";
+        return dx > 0 ? 'Right' : 'Left';
       }
-      return dy > 0 ? "Down" : "Up";
+      return dy > 0 ? 'Down' : 'Up';
     };
 
     const updateDpadDirection = (nextDir: GamepadButton | null): void => {
       if (nextDir === this.activeDpadDir) return;
       if (this.activeDpadDir) {
-        this.dpadBtnEls.get(this.activeDpadDir)?.classList.remove("is-pressed");
+        this.dpadBtnEls.get(this.activeDpadDir)?.classList.remove('is-pressed');
         this.runner.releaseButton(this.activeDpadDir);
       }
       this.activeDpadDir = nextDir;
       if (nextDir) {
-        this.dpadBtnEls.get(nextDir)?.classList.add("is-pressed");
+        this.dpadBtnEls.get(nextDir)?.classList.add('is-pressed');
         this.runner.pressButton(nextDir);
       }
     };
 
-    dpadArea.addEventListener("pointerdown", (ev) => {
+    dpadArea.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       if (this.activeDpadPointerId !== null) return;
       this.activeDpadPointerId = ev.pointerId;
@@ -279,7 +283,7 @@ export class PlayView {
       updateDpadDirection(resolveDirection(ev));
     });
 
-    dpadArea.addEventListener("pointermove", (ev) => {
+    dpadArea.addEventListener('pointermove', (ev) => {
       if (ev.pointerId !== this.activeDpadPointerId) return;
       ev.preventDefault();
       updateDpadDirection(resolveDirection(ev));
@@ -290,46 +294,46 @@ export class PlayView {
       this.activeDpadPointerId = null;
       updateDpadDirection(null);
     };
-    dpadArea.addEventListener("pointerup", endDpad);
-    dpadArea.addEventListener("pointercancel", endDpad);
+    dpadArea.addEventListener('pointerup', endDpad);
+    dpadArea.addEventListener('pointercancel', endDpad);
 
-    const abArea = el("div", { className: "ab-area" });
-    const btnB = this.createAbButton("B", "ab-btn ab-btn-b");
-    const btnA = this.createAbButton("A", "ab-btn ab-btn-a");
+    const abArea = el('div', { className: 'ab-area' });
+    const btnB = this.createAbButton('B', 'ab-btn ab-btn-b');
+    const btnA = this.createAbButton('A', 'ab-btn ab-btn-a');
     abArea.append(btnB, btnA);
 
     this.padEl.append(dpadArea, abArea);
   }
 
   private createAbButton(
-    button: "A" | "B",
+    button: 'A' | 'B',
     className: string,
   ): HTMLButtonElement {
-    const btnEl = el("button", { className, type: "button" }, button);
+    const btnEl = el('button', { className, type: 'button' }, button);
     this.abBtnEls.set(button, btnEl);
 
-    btnEl.addEventListener("pointerdown", (ev) => {
+    btnEl.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       this.activeAbPointers.set(ev.pointerId, button);
       btnEl.setPointerCapture(ev.pointerId);
-      btnEl.classList.add("is-pressed");
+      btnEl.classList.add('is-pressed');
       this.runner.pressButton(button);
     });
 
     const releaseAb = (ev: PointerEvent): void => {
       if (!this.activeAbPointers.has(ev.pointerId)) return;
       this.activeAbPointers.delete(ev.pointerId);
-      btnEl.classList.remove("is-pressed");
+      btnEl.classList.remove('is-pressed');
       this.runner.releaseButton(button);
     };
 
-    btnEl.addEventListener("pointerup", releaseAb);
-    btnEl.addEventListener("pointercancel", releaseAb);
+    btnEl.addEventListener('pointerup', releaseAb);
+    btnEl.addEventListener('pointercancel', releaseAb);
     return btnEl;
   }
 
   private bindKeyboardAndFocusGuards(): void {
-    window.addEventListener("keydown", (ev) => {
+    window.addEventListener('keydown', (ev) => {
       if (this.screenEl.hidden) return;
       const mapped = KEY_TO_BUTTON[ev.code];
       if (!mapped) return;
@@ -338,14 +342,14 @@ export class PlayView {
       this.runner.pressButton(mapped);
     });
 
-    window.addEventListener("keyup", (ev) => {
+    window.addEventListener('keyup', (ev) => {
       const mapped = KEY_TO_BUTTON[ev.code];
       if (!mapped) return;
       this.setVisualButtonPressed(mapped, false);
       this.runner.releaseButton(mapped);
     });
 
-    window.addEventListener("blur", () => {
+    window.addEventListener('blur', () => {
       this.clearPadVisualState();
       this.runner.releaseAllInputs();
     });
@@ -353,9 +357,9 @@ export class PlayView {
 
   private setVisualButtonPressed(btn: GamepadButton, pressed: boolean): void {
     const dEl = this.dpadBtnEls.get(btn);
-    if (dEl) dEl.classList.toggle("is-pressed", pressed);
+    if (dEl) dEl.classList.toggle('is-pressed', pressed);
     const aEl = this.abBtnEls.get(btn);
-    if (aEl) aEl.classList.toggle("is-pressed", pressed);
+    if (aEl) aEl.classList.toggle('is-pressed', pressed);
   }
 
   private clearPadVisualState(): void {
@@ -363,10 +367,10 @@ export class PlayView {
     this.activeDpadDir = null;
     this.activeAbPointers.clear();
     for (const elBtn of this.dpadBtnEls.values()) {
-      elBtn.classList.remove("is-pressed");
+      elBtn.classList.remove('is-pressed');
     }
     for (const elBtn of this.abBtnEls.values()) {
-      elBtn.classList.remove("is-pressed");
+      elBtn.classList.remove('is-pressed');
     }
   }
 
@@ -375,21 +379,21 @@ export class PlayView {
     const encoded = await encodeProjectToHash(this.currentProject);
     if (encoded.isOverLimit) {
       this.callbacks.onNotifyMessage(
-        "URL共有の上限超過",
+        'URL共有の上限超過',
         `データサイズが ${encoded.byteLength} B となり、上限（${MAX_SHARE_BYTES} B）を超えています。エディタのメニュー「保存」をご利用ください。`,
       );
       return;
     }
-    const baseUrl = window.location.href.split("#")[0] ?? window.location.href;
+    const baseUrl = window.location.href.split('#')[0] ?? window.location.href;
     const shareUrl = `${baseUrl}${encoded.hash}`;
     const outcome = await shareProjectUrl(shareUrl);
-    if (outcome.method === "clipboard") {
+    if (outcome.method === 'clipboard') {
       this.callbacks.onNotifyMessage(
-        "共有URLをコピーしました",
-        "クリップボードにゲームの共有URLをコピーしました。",
+        '共有URLをコピーしました',
+        'クリップボードにゲームの共有URLをコピーしました。',
       );
-    } else if (outcome.method === "manual") {
-      this.callbacks.onNotifyMessage("共有URL", outcome.url);
+    } else if (outcome.method === 'manual') {
+      this.callbacks.onNotifyMessage('共有URL', outcome.url);
     }
   }
 }

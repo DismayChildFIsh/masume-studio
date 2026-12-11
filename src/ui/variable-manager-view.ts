@@ -1,4 +1,5 @@
-import { generateId } from '../domain/tree-ops.js';
+import { createCopiedVariable, generateId } from '../domain/tree-ops.js';
+import { VariableCopySelectModeState } from '../state/editor-modes.js';
 import type { CommandNode, Project, Variable } from '../domain/types.js';
 import type { ProjectStore, StoreSnapshot } from '../state/project-store.js';
 import { clearElement, createToggleSwitch, el } from './dom-helpers.js';
@@ -92,19 +93,30 @@ export class VariableManagerView {
         .map((d) => d.variableId as string),
     );
 
+    const copyState =
+      snapshot.mode instanceof VariableCopySelectModeState ? snapshot.mode : null;
+    const isCopyMode = copyState !== null;
+    if (isCopyMode) {
+      this.selectedVariableId = null;
+    }
+
     const header = el(
       'div',
       { className: 'slot-header' },
       el('span', undefined, `プロジェクト変数 (${vars.length})`),
-      el(
-        'button',
-        {
-          className: 'slot-add-btn',
-          type: 'button',
-          onClick: () => this.addNewVariable(),
-        },
-        '＋ 変数を追加',
-      ),
+      ...(isCopyMode
+        ? []
+        : [
+            el(
+              'button',
+              {
+                className: 'slot-add-btn',
+                type: 'button',
+                onClick: () => this.addNewVariable(),
+              },
+              '＋ 変数を追加',
+            ),
+          ]),
     );
     this.containerEl.appendChild(header);
 
@@ -121,7 +133,13 @@ export class VariableManagerView {
         const v = vars[i];
         if (!v) continue;
         this.containerEl.appendChild(
-          this.renderVariableRow(v, i, vars.length, unusedVarIds.has(v.id)),
+          this.renderVariableRow(
+            v,
+            i,
+            vars.length,
+            unusedVarIds.has(v.id),
+            copyState,
+          ),
         );
       }
     }
@@ -141,14 +159,18 @@ export class VariableManagerView {
           el(
             'div',
             {
-              className: 'cmd-row',
-              onClick: () => {
-                this.onJumpToNode?.(lv.nodeId);
-              },
+              className: `cmd-row${isCopyMode ? ' is-copy-disabled' : ''}`,
+              ...(isCopyMode
+                ? {}
+                : {
+                    onClick: () => {
+                      this.onJumpToNode?.(lv.nodeId);
+                    },
+                  }),
             },
             el('span', { className: 'cmd-title' }, lv.name),
             el('span', { className: 'arg-label' }, `所属: ${lv.owner}`),
-            el('span', { className: 'help-hl' }, '→ 移動'),
+            ...(isCopyMode ? [] : [el('span', { className: 'help-hl' }, '→ 移動')]),
           ),
         );
       }
@@ -235,8 +257,11 @@ export class VariableManagerView {
     index: number,
     totalCount: number,
     isUnused: boolean,
+    copyState: VariableCopySelectModeState | null,
   ): HTMLElement {
-    const isSelected = this.selectedVariableId === variable.id;
+    const isCopyMode = copyState !== null;
+    const isCopyChecked = copyState ? copyState.selectedIds.has(variable.id) : false;
+    const isSelected = !isCopyMode && this.selectedVariableId === variable.id;
     const wrap = el('div', { className: 'cmd-node-wrap' });
 
     const nameInput = document.createElement('input');
@@ -244,10 +269,15 @@ export class VariableManagerView {
     nameInput.maxLength = 50;
     nameInput.value = variable.name;
     nameInput.placeholder = '変数名';
+    nameInput.disabled = isCopyMode;
     nameInput.style.width = '112px';
     nameInput.style.minHeight = '36px';
     nameInput.style.padding = '4px 8px';
-    nameInput.addEventListener('click', (ev) => ev.stopPropagation());
+    if (isCopyMode) {
+      nameInput.style.pointerEvents = 'none';
+    } else {
+      nameInput.addEventListener('click', (ev) => ev.stopPropagation());
+    }
     nameInput.addEventListener('change', () => {
       const nextName = nameInput.value.slice(0, 50);
       this.renameVariableAndSync(variable.id, nextName);
@@ -257,10 +287,15 @@ export class VariableManagerView {
     initInput.type = 'number';
     initInput.step = 'any';
     initInput.value = String(variable.initial);
+    initInput.disabled = isCopyMode;
     initInput.style.width = '70px';
     initInput.style.minHeight = '36px';
     initInput.style.padding = '4px 6px';
-    initInput.addEventListener('click', (ev) => ev.stopPropagation());
+    if (isCopyMode) {
+      initInput.style.pointerEvents = 'none';
+    } else {
+      initInput.addEventListener('click', (ev) => ev.stopPropagation());
+    }
     initInput.addEventListener('change', () => {
       const parsed = Number(initInput.value);
       const safe = Number.isFinite(parsed)
@@ -274,10 +309,15 @@ export class VariableManagerView {
       {
         className: 'arg-pill',
         type: 'button',
-        onClick: (ev) => {
-          ev.stopPropagation();
-          this.updateVariable(variable.id, { readOnly: !variable.readOnly });
-        },
+        disabled: isCopyMode,
+        ...(isCopyMode
+          ? {}
+          : {
+              onClick: (ev: MouseEvent) => {
+                ev.stopPropagation();
+                this.updateVariable(variable.id, { readOnly: !variable.readOnly });
+              },
+            }),
       },
       el('span', { className: 'arg-label' }, '読取専用'),
       createToggleSwitch({
@@ -290,13 +330,26 @@ export class VariableManagerView {
     const row = el(
       'div',
       {
-        className: `cmd-row${isSelected ? ' is-selected' : ''}${isUnused ? ' is-has-warning' : ''}`,
+        className: `cmd-row${isSelected ? ' is-selected' : ''}${isUnused && !isCopyMode ? ' is-has-warning' : ''}${isCopyChecked ? ' is-copy-checked' : ''}`,
         dataset: { varId: variable.id },
         onClick: () => {
+          if (isCopyMode) {
+            this.store.toggleVariableCopySelection(variable.id);
+            return;
+          }
           this.selectedVariableId = isSelected ? null : variable.id;
           this.render(this.store.getSnapshot());
         },
       },
+      ...(isCopyMode
+        ? [
+            el(
+              'span',
+              { className: `cmd-check-box${isCopyChecked ? ' is-checked' : ''}` },
+              isCopyChecked ? '✓' : '',
+            ),
+          ]
+        : []),
       nameInput,
       el('span', { className: 'arg-label' }, '初期値:'),
       initInput,
@@ -334,6 +387,17 @@ export class VariableManagerView {
             },
           },
           '▼ 下へ',
+        ),
+        el(
+          'button',
+          {
+            className: 'row-tool-btn',
+            type: 'button',
+            onClick: () => {
+              this.duplicateVariable(index);
+            },
+          },
+          '❐ コピー',
         ),
         el(
           'button',
@@ -397,6 +461,24 @@ export class VariableManagerView {
         v.id === variableId ? { ...v, ...patch } : v,
       ),
     }));
+  }
+
+  private duplicateVariable(index: number): void {
+    const vars = this.store.getSnapshot().project.variables;
+    const source = vars[index];
+    if (!source) return;
+    const existingNames = new Set(vars.map((v) => v.name));
+    const copied = createCopiedVariable(source, existingNames);
+    this.selectedVariableId = copied.id;
+    this.pendingEnsureVisibleVarId = copied.id;
+    this.store.dispatch((prev) => {
+      const nextVars = [...prev.variables];
+      nextVars.splice(index + 1, 0, copied);
+      return {
+        ...prev,
+        variables: nextVars,
+      };
+    });
   }
 
   private moveVariable(index: number, direction: -1 | 1): void {

@@ -176,6 +176,40 @@ export class CopySelectModeState implements EditorModeState {
 }
 
 /**
+ * 2b. 変数コピー選択モード: 変数タブで複数のプロジェクト変数を選択して末尾へ一括複製
+ */
+export class VariableCopySelectModeState implements EditorModeState {
+  readonly kind = 'copy' as const;
+  readonly canEditArguments = false;
+  readonly canSwitchTabs = false;
+  readonly showFab = false;
+
+  readonly selectedIds: ReadonlySet<string>;
+
+  constructor(selectedIds: ReadonlySet<string> = new Set()) {
+    this.selectedIds = selectedIds;
+  }
+
+  getFooterConfig(): FooterConfig {
+    return {
+      kind: 'copy',
+      selectedCount: this.selectedIds.size,
+      canConfirm: this.selectedIds.size > 0,
+    };
+  }
+
+  toggleSelection(varId: string): VariableCopySelectModeState {
+    const nextIds = new Set(this.selectedIds);
+    if (nextIds.has(varId)) {
+      nextIds.delete(varId);
+    } else {
+      nextIds.add(varId);
+    }
+    return new VariableCopySelectModeState(nextIds);
+  }
+}
+
+/**
  * 3. ペーストモード: コピーした階層内コマンド群を任意の場所へ繰り返し貼付可能
  */
 export class PasteModeState implements EditorModeState {

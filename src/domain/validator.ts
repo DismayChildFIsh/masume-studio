@@ -226,7 +226,84 @@ export function validateProject(project: Project): readonly Diagnostic[] {
     }
   }
 
-  // 6. どこからも使用されていないプロジェクト変数の警告
+  // 6. 定義（define）の引数名・ローカル変数名の重複警告
+  for (const def of defineMap.values()) {
+    const defNameArg = def.arguments[0];
+    const defName =
+      defNameArg && defNameArg[0] === 'String' && defNameArg[1].trim()
+        ? defNameArg[1].trim()
+        : '(名称未設定)';
+
+    const paramCounts = new Map<string, number>();
+    for (const param of def.params ?? []) {
+      const key = param.name.trim();
+      paramCounts.set(key, (paramCounts.get(key) ?? 0) + 1);
+    }
+    const warnedParams = new Set<string>();
+    for (const param of def.params ?? []) {
+      const key = param.name.trim();
+      if ((paramCounts.get(key) ?? 0) > 1 && !warnedParams.has(key)) {
+        warnedParams.add(key);
+        const disp = key || '(名称未設定)';
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: def.id,
+          commandId: 'define',
+          message: `定義「${defName}」の引数「${disp}」の名前が重複しています。`,
+          target: 'node',
+        });
+      }
+    }
+
+    const normalizeLocalVarKey = (raw: string): string => {
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      return trimmed.startsWith('_') ? trimmed : `_${trimmed}`;
+    };
+    const localVarCounts = new Map<string, number>();
+    for (const lv of def.localVars ?? []) {
+      const key = normalizeLocalVarKey(lv.name);
+      localVarCounts.set(key, (localVarCounts.get(key) ?? 0) + 1);
+    }
+    const warnedLocals = new Set<string>();
+    for (const lv of def.localVars ?? []) {
+      const key = normalizeLocalVarKey(lv.name);
+      if ((localVarCounts.get(key) ?? 0) > 1 && !warnedLocals.has(key)) {
+        warnedLocals.add(key);
+        const disp = key || '(名称未設定)';
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: def.id,
+          commandId: 'define',
+          message: `定義「${defName}」のローカル変数「${disp}」の名前が重複しています。`,
+          target: 'node',
+        });
+      }
+    }
+  }
+
+  // 7. プロジェクト変数名の重複警告
+  const projectVarNameCounts = new Map<string, number>();
+  for (const v of project.variables) {
+    const key = v.name.trim();
+    projectVarNameCounts.set(key, (projectVarNameCounts.get(key) ?? 0) + 1);
+  }
+  for (const v of project.variables) {
+    const key = v.name.trim();
+    if ((projectVarNameCounts.get(key) ?? 0) > 1) {
+      const varName = key || '(名称未設定)';
+      diagnostics.push({
+        severity: 'warning',
+        nodeId: '',
+        commandId: 'define',
+        message: `プロジェクト変数「${varName}」の名前が重複しています。`,
+        target: 'variable',
+        variableId: v.id,
+      });
+    }
+  }
+
+  // 8. どこからも使用されていないプロジェクト変数の警告
   for (const v of project.variables) {
     if (!usedVariableIds.has(v.id)) {
       const varName = v.name.trim() ? v.name : '(名称未設定)';
