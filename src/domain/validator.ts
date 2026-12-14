@@ -219,8 +219,7 @@ export function validateProject(project: Project): readonly Diagnostic[] {
           nodeId: def.id,
           commandId: 'define',
           message: `定義「${defName}」のローカル変数「${disp}」はどこからも使用されていません。`,
-          target: 'variable',
-          variableId: lv.id,
+          target: 'node',
         });
       }
     }
