@@ -13,7 +13,7 @@ import {
   el,
 } from './dom-helpers.js';
 
-export type EditorTabId = 'commands' | 'variables' | 'issues';
+export type EditorTabId = 'commands' | 'variables' | 'sprites' | 'issues';
 
 export interface HeaderViewCallbacks {
   readonly onTabChange: (tab: EditorTabId) => void;
@@ -157,6 +157,7 @@ export class HeaderView {
           ariaLabel: 'コピー',
           disabled:
             snapshot.mode.kind === 'paste' ||
+            this.activeTab === 'sprites' ||
             (this.activeTab === 'variables'
               ? snapshot.project.variables.length === 0
               : snapshot.project.commands.length === 0),
@@ -289,6 +290,16 @@ export class HeaderView {
           onClick: () => this.setActiveTab('variables'),
         },
         '変数',
+      ),
+      el(
+        'button',
+        {
+          className: `tab-btn${this.activeTab === 'sprites' ? ' is-active' : ''}`,
+          type: 'button',
+          disabled: tabsDisabled,
+          onClick: () => this.setActiveTab('sprites'),
+        },
+        '画像',
       ),
       el(
         'button',

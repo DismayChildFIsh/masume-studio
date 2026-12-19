@@ -610,6 +610,234 @@ textarea:focus {
 }
 
 /* 縦並びモーダル直下の「決定」ボタンがflex-basis:50%で縮まないように固定 */
+/* プレイ画面：変数ウォッチオーバーレイ & モーダル */
+.watch-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 16px);
+  min-width: 120px;
+  min-height: 56px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #f8fafc;
+  backdrop-filter: blur(2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.watch-overlay[hidden] {
+  display: none;
+}
+
+.watch-overlay-handle {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  min-height: 22px;
+  background: rgba(30, 41, 59, 0.92);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e1;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.watch-overlay-handle:active {
+  cursor: grabbing;
+}
+
+.watch-overlay-grip {
+  letter-spacing: -2px;
+  opacity: 0.75;
+}
+
+.watch-overlay-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.watch-overlay-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 5px 14px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  touch-action: pan-x pan-y;
+}
+
+.watch-overlay-item {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.watch-overlay-item.is-matrix {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.watch-overlay-name {
+  color: #93c5fd;
+  flex-shrink: 0;
+}
+
+.watch-overlay-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.watch-overlay-val.is-matrix {
+  white-space: pre;
+}
+
+.watch-overlay-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 2px;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(203, 213, 225, 0.8);
+  user-select: none;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+
+.watch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  max-height: 55dvh;
+}
+
+.watch-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-page);
+}
+
+.watch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.watch-eye-btn {
+  min-width: 36px;
+  min-height: 36px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 16px;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.55;
+}
+
+.watch-eye-btn.is-active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+  opacity: 1;
+}
+
+.watch-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.watch-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watch-type-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.watch-val {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.watch-expand-btn {
+  min-height: 30px;
+  padding: 0 8px;
+  flex-shrink: 0;
+}
+
+.watch-array-detail {
+  overflow-x: auto;
+  max-height: 180px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-color);
+}
+
+.watch-table {
+  border-collapse: collapse;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-table th,
+.watch-table td {
+  border: 1px solid var(--border-color);
+  padding: 2px 6px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.watch-table th {
+  background: var(--bg-muted);
+  color: var(--text-secondary);
+}
+
 .modal-card > .footer-btn-primary,
 .cmd-node-wrap > .footer-btn-primary {
   flex: 0 0 auto;
@@ -687,10 +915,12 @@ textarea:focus {
 .sheet-grid {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  grid-auto-rows: max-content;
   align-content: start;
   gap: 8px;
 }
@@ -733,6 +963,50 @@ textarea:focus {
   image-rendering: crisp-edges;
 }
 
+.var-type-select {
+  min-height: 36px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.var-def-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.var-def-row input[type='text'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.var-def-row .var-type-select,
+.var-def-row .row-tool-btn {
+  flex-shrink: 0;
+}
+
+.var-def-row .row-tool-btn {
+  padding: 0 7px;
+}
+
+.sprite-manager-preview {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  flex-shrink: 0;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .sprite-pick-name {
   font-size: 11px;
   font-weight: 600;
@@ -745,6 +1019,7 @@ textarea:focus {
   min-width: 0;
   width: 100%;
   max-width: 100%;
+  height: auto;
   min-height: 52px;
   padding: 8px 10px;
   border: 1px solid var(--border-color);
@@ -754,6 +1029,9 @@ textarea:focus {
   text-align: left;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-shrink: 0;
   gap: 2px;
   cursor: pointer;
 }
@@ -768,15 +1046,19 @@ textarea:focus {
 }
 
 .cmd-pick-name {
+  flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
   font-weight: 700;
   font-size: 14px;
+  white-space: normal;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
 .cmd-pick-desc {
+  flex: 0 0 auto;
+  white-space: normal;
   min-width: 0;
   max-width: 100%;
   font-size: 11px;

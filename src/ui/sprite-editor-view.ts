@@ -1,6 +1,6 @@
 import { generateId } from '../domain/tree-ops.js';
+import type { CustomSprite } from '../domain/types.js';
 import { clearElement, el } from './dom-helpers.js';
-import type { CustomSpriteEntry } from './param-editor-modal.js';
 
 /**
  * 8×8白黒ドット絵エディタビュー
@@ -8,34 +8,41 @@ import type { CustomSpriteEntry } from './param-editor-modal.js';
  * 機能:
  * - 8×8グリッドのタップ／ドラッグによる2値ドット描画（0=黒透明 / 1=純白）
  * - 左右反転・上下反転・全クリア
- * - 新規カスタム画像の追加および既存カスタム画像の上書き保存
+ * - 新規オリジナル画像の追加および既存オリジナル画像の変更保存
  */
 export class SpriteEditorView {
   private readonly modalRootEl: HTMLElement;
-  private readonly customSprites = new Map<string, CustomSpriteEntry>();
+  private readonly onSave: (sprite: CustomSprite, isEdit: boolean) => void;
   private workingPixels = new Uint8Array(64);
   private editingId: string | null = null;
-  private editingName = 'カスタム1';
+  private editingName = 'オリジナル1';
   private isDrawing = false;
   private drawValue: 0 | 1 = 1;
+  private boundEndDraw: (() => void) | null = null;
 
-  constructor(modalRootEl: HTMLElement) {
-    this.modalRootEl = modalRootEl;
+  constructor(options: {
+    modalRootEl: HTMLElement;
+    onSave: (sprite: CustomSprite, isEdit: boolean) => void;
+  }) {
+    this.modalRootEl = options.modalRootEl;
+    this.onSave = options.onSave;
   }
 
-  getCustomSprites(): readonly CustomSpriteEntry[] {
-    return [...this.customSprites.values()];
-  }
+  open(existingSprites: readonly CustomSprite[], targetSpriteId?: string): void {
+    const existing = targetSpriteId
+      ? existingSprites.find((s) => s.id === targetSpriteId)
+      : undefined;
 
-  open(targetSpriteId?: string): void {
-    if (targetSpriteId && this.customSprites.has(targetSpriteId)) {
-      const existing = this.customSprites.get(targetSpriteId)!;
+    if (existing) {
       this.editingId = existing.id;
       this.editingName = existing.name;
-      this.workingPixels = new Uint8Array(existing.pixels);
+      this.workingPixels = new Uint8Array(64);
+      for (let i = 0; i < 64; i++) {
+        this.workingPixels[i] = existing.pixels[i] === 1 ? 1 : 0;
+      }
     } else {
       this.editingId = null;
-      this.editingName = `カスタム${this.customSprites.size + 1}`;
+      this.editingName = `オリジナル${existingSprites.length + 1}`;
       this.workingPixels = new Uint8Array(64);
     }
     this.render();
@@ -43,11 +50,21 @@ export class SpriteEditorView {
 
   close(): void {
     this.isDrawing = false;
+    if (this.boundEndDraw) {
+      window.removeEventListener('pointerup', this.boundEndDraw);
+      window.removeEventListener('pointercancel', this.boundEndDraw);
+      this.boundEndDraw = null;
+    }
     this.modalRootEl.hidden = true;
     clearElement(this.modalRootEl);
   }
 
   private render(): void {
+    if (this.boundEndDraw) {
+      window.removeEventListener('pointerup', this.boundEndDraw);
+      window.removeEventListener('pointercancel', this.boundEndDraw);
+      this.boundEndDraw = null;
+    }
     clearElement(this.modalRootEl);
     this.modalRootEl.hidden = false;
 
@@ -59,7 +76,7 @@ export class SpriteEditorView {
         el(
           'span',
           undefined,
-          this.editingId ? 'カスタム画像編集' : '新規8×8ドット絵作成',
+          this.editingId ? 'オリジナル画像を変更' : 'オリジナル画像を追加',
         ),
         el(
           'button',
@@ -135,10 +152,11 @@ export class SpriteEditorView {
       }
     });
 
-    const endDraw = (): void => {
+    this.boundEndDraw = (): void => {
       this.isDrawing = false;
     };
-    window.addEventListener('pointerup', endDraw, { once: false });
+    window.addEventListener('pointerup', this.boundEndDraw);
+    window.addEventListener('pointercancel', this.boundEndDraw);
 
     syncCells();
     card.appendChild(grid);
@@ -186,7 +204,7 @@ export class SpriteEditorView {
     );
     card.appendChild(tools);
 
-    // 保存ボタン
+    // 追加・保存ボタン
     card.appendChild(
       el(
         'button',
@@ -194,17 +212,19 @@ export class SpriteEditorView {
           className: 'footer-btn-primary',
           type: 'button',
           onClick: () => {
-            const id = this.editingId ?? `custom_${generateId()}`;
-            const safeName = this.editingName.trim() || 'カスタム画像';
-            this.customSprites.set(id, {
+            const isEdit = this.editingId !== null;
+            const id = this.editingId ?? `sp_${generateId()}`;
+            const safeName = this.editingName.trim() || 'オリジナル画像';
+            const sprite: CustomSprite = {
               id,
               name: safeName,
-              pixels: new Uint8Array(this.workingPixels),
-            });
+              pixels: Array.from(this.workingPixels),
+            };
             this.close();
+            this.onSave(sprite, isEdit);
           },
         },
-        this.editingId ? '上書き保存' : '新規追加',
+        this.editingId ? '保存' : '追加',
       ),
     );
 

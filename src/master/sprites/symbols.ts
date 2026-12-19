@@ -77,6 +77,21 @@ export const SYMBOL_SPRITES: readonly SpriteAssetDef[] = [
     ],
   },
   {
+    id: "minus",
+    categoryId: "symbol",
+    name: "マイナス",
+    bitmap8x8: [
+      "........",
+      "........",
+      "........",
+      ".######.",
+      "........",
+      "........",
+      "........",
+      "........",
+    ],
+  },
+  {
     id: "underline",
     categoryId: "symbol",
     name: "下線",

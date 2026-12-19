@@ -1,3 +1,4 @@
+import type { CustomSprite } from '../domain/types.js';
 import { BOARD_GRID_SIZE, type BoardState } from '../engine/board-state.js';
 import { SPRITE_PIXEL_SIZE, SpriteRasterizer } from './sprite-rasterizer.js';
 
@@ -32,6 +33,11 @@ export class CanvasRenderer {
     }
     this.ctx = ctx;
     this.rasterizer = rasterizer;
+  }
+
+  /** プロジェクトのオリジナル画像をラスタライザへ同期します */
+  setCustomSprites(sprites: readonly CustomSprite[] | undefined): void {
+    this.rasterizer.setCustomSprites(sprites);
   }
 
   /** グリッド表示のオン／オフを設定します */

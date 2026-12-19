@@ -5,14 +5,18 @@ import type { CommandSpec } from '../../domain/types.js';
  * イベント（4種）＋スプライト（7種）と合わせて全23種類の組み込みコマンドを構成します。
  */
 export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
-  // --- 計算カテゴリ（3種） ---
   {
     id: 'assignment',
     category: 'calc',
     name: '代入',
     placement: 'nested',
     params: [
-      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      {
+        name: '代入先',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['scalar', 'array1d', 'array2d'],
+        rejectReadOnly: true,
+      },
       { name: '代入元', allowedTypes: ['Number', 'Variable'] },
     ],
     slots: [],
@@ -30,7 +34,7 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
       { name: '右辺', allowedTypes: ['Number', 'Variable'] },
     ],
     slots: [],
-    description: '四則演算・剰余（%）の結果を代入します（ゼロ除算や無限大・非数は 0 として処理）。',
+    description: '四則演算・剰余（%）・べき乗（^）の結果を代入します（ゼロ除算や無限大・非数は 0 として処理）。',
   },
   {
     id: 'random',
@@ -45,8 +49,130 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
     slots: [],
     description: 'ceil(最小値)〜floor(最大値) の整数乱数を生成して代入します。',
   },
-
-  // --- 制御カテゴリ（8種） ---
+  {
+    id: 'floor',
+    category: 'calc',
+    name: '切り捨て',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '小数点以下を切り捨てた整数を代入します（floorと同じ）。',
+  },
+  {
+    id: 'ceil',
+    category: 'calc',
+    name: '切り上げ',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '小数点以下を切り上げた整数を代入します（ceilと同じ）。',
+  },
+  {
+    id: 'round',
+    category: 'calc',
+    name: '四捨五入',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '最も近い整数に四捨五入して代入します（roundと同じ）。',
+  },
+  {
+    id: 'trunc',
+    category: 'calc',
+    name: '整数部',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '小数点以下を取り除いた整数部分を代入します（truncと同じ）。',
+  },
+  {
+    id: 'abs',
+    category: 'calc',
+    name: '絶対値',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '符号を除いた絶対値（0以上）を代入します（absと同じ）。',
+  },
+  {
+    id: 'sqrt',
+    category: 'calc',
+    name: '平方根',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '平方根（√値）を代入します（負数は実行時エラー。sqrtと同じ）。',
+  },
+  {
+    id: 'min',
+    category: 'calc',
+    name: '小さい方',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値1', allowedTypes: ['Number', 'Variable'] },
+      { name: '値2', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '2つの値のうち小さい方を代入します（minと同じ）。',
+  },
+  {
+    id: 'max',
+    category: 'calc',
+    name: '大きい方',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値1', allowedTypes: ['Number', 'Variable'] },
+      { name: '値2', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '2つの値のうち大きい方を代入します（maxと同じ）。',
+  },
+  {
+    id: 'clamp',
+    category: 'calc',
+    name: '範囲制限',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+      { name: '最小値', allowedTypes: ['Number', 'Variable'] },
+      { name: '最大値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '値を最小値〜最大値の範囲に収めて代入します（clampと同じ）。',
+  },
+  {
+    id: 'sign',
+    category: 'calc',
+    name: '符号',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], rejectReadOnly: true },
+      { name: '値', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '正なら 1、負なら -1、0 なら 0 を代入します（signと同じ）。',
+  },
   {
     id: 'if',
     category: 'control',
@@ -62,6 +188,20 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
       { key: 'elseBody', label: 'そうでなければ', optional: true },
     ],
     description: '条件成立時は「条件成立時」、不成立時は「そうでなければ」の中を実行します。',
+  },
+  {
+    id: 'if_button',
+    category: 'control',
+    name: 'もしボタンが押されていたら',
+    placement: 'nested',
+    params: [
+      { name: 'ボタン', allowedTypes: ['Gamepad'] },
+    ],
+    slots: [
+      { key: 'body', label: '条件成立時' },
+      { key: 'elseBody', label: 'そうでなければ', optional: true },
+    ],
+    description: '指定ボタンが現在押されていれば「条件成立時」、押されていなければ「そうでなければ」を実行します。',
   },
   {
     id: 'loop',
@@ -85,7 +225,8 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
       { name: '回数', allowedTypes: ['Number', 'Variable'] },
     ],
     slots: [{ key: 'body', label: '繰り返し内容' }],
-    description: 'floor(回数) 回だけ中を実行します（0以下では実行しません）。',
+    localVars: [{ id: 'index', name: '添字' }],
+    description: 'floor(回数) 回だけ中を実行し、現在の回数（0〜回数-1）を _添字 で参照できます。',
   },
   {
     id: 'continue',
@@ -104,6 +245,16 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
     params: [],
     slots: [],
     description: 'breakと同じ。直近のループを即座に終了して外へ抜けます。',
+  },
+  {
+    id: 'return',
+    category: 'control',
+    name: '戻る',
+    placement: 'define-only',
+    // 注: 戻り値引数の有無は所属する define ノードの hasReturnValue に応じて動的に解決されます
+    params: [],
+    slots: [],
+    description: 'オリジナルコマンドを終了して呼び出し元へ復帰します（戻り値が設定されている場合は値を返却）。',
   },
   {
     id: 'end',
@@ -125,18 +276,6 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
     slots: [],
     description: '指定秒数だけ最大16ms刻みで待機します（一時停止中はカウント停止）。',
   },
-  {
-    id: 'return',
-    category: 'control',
-    name: '戻る',
-    placement: 'define-only',
-    // 注: 戻り値引数の有無は所属する define ノードの hasReturnValue に応じて動的に解決されます
-    params: [],
-    slots: [],
-    description: 'オリジナルコマンドを終了して呼び出し元へ復帰します（戻り値が設定されている場合は値を返却）。',
-  },
-
-  // --- オリジナルカテゴリ（1種） ---
   {
     id: 'define',
     category: 'original',

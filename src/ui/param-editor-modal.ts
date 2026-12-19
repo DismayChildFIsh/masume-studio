@@ -9,7 +9,9 @@ import type {
   OperatorSymbol,
   ParamDef,
   Project,
+  VarType,
 } from '../domain/types.js';
+import { CommandRegistry } from '../master/commands/index.js';
 import { SpriteCatalog } from '../master/sprites/index.js';
 import { SpriteRasterizer } from '../renderer/sprite-rasterizer.js';
 import { clearElement, el } from './dom-helpers.js';
@@ -17,7 +19,7 @@ import { clearElement, el } from './dom-helpers.js';
 export interface CustomSpriteEntry {
   readonly id: string;
   readonly name: string;
-  readonly pixels: Uint8Array;
+  readonly pixels: readonly number[] | Uint8Array;
 }
 
 const TYPE_TAB_LABELS: Readonly<Record<ArgType, string>> = {
@@ -28,6 +30,7 @@ const TYPE_TAB_LABELS: Readonly<Record<ArgType, string>> = {
   Comparison: '比較',
   Sprite: '画像',
   Gamepad: 'パッド',
+  SortOrder: '並び順',
 };
 
 const OPERATORS: readonly { sym: OperatorSymbol; label: string }[] = [
@@ -36,6 +39,7 @@ const OPERATORS: readonly { sym: OperatorSymbol; label: string }[] = [
   { sym: '*', label: '* (かける)' },
   { sym: '/', label: '/ (わる)' },
   { sym: '%', label: '% (あまり)' },
+  { sym: '^', label: '^ (べき乗)' },
 ];
 
 const COMPARISONS: readonly { sym: ComparisonSymbol; label: string }[] = [
@@ -92,7 +96,11 @@ export class ParamEditorModal {
         : (allowed[0] ?? 'Number');
 
     let selectedSpriteCat =
-      SpriteCatalog.getCategories()[0]?.id ?? 'character';
+      options.currentValue?.[0] === 'Sprite' &&
+      !SpriteCatalog.has(options.currentValue[1]) &&
+      this.getCustomSprites().some((cs) => cs.id === options.currentValue?.[1])
+        ? 'custom'
+        : (SpriteCatalog.getCategories()[0]?.id ?? 'character');
 
     const render = (): void => {
       clearElement(this.modalRootEl);
@@ -143,7 +151,9 @@ export class ParamEditorModal {
         currentValue: options.currentValue,
         project: options.project,
         ancestors: options.ancestors,
+        allowedVarTypes: options.paramSpec.allowedVarTypes ?? ['scalar'],
         rejectReadOnly: options.paramSpec.rejectReadOnly === true,
+        alphabetOnly: options.paramSpec.alphabetOnly === true,
         selectedSpriteCat,
         onChangeSpriteCat: (catId) => {
           selectedSpriteCat = catId;
@@ -181,22 +191,247 @@ export class ParamEditorModal {
   }
 
   /**
-   * オリジナル定義（define）の仮引数・ローカル変数・戻り値個数を設定するモーダルを開きます。
+   * コンテナコマンド（イベント・制御・forEach等）のローカル変数を設定するモーダルを開きます。
+   */
+  openLocalVarsSettings(options: {
+    title: string;
+    node: CommandNode;
+    onSave: (
+      nextLocalVars: readonly ParamDef[],
+      nextBuiltinLocalNames?: Readonly<Record<string, string>>,
+    ) => void;
+  }): void {
+    const localVars: ParamDef[] = [...(options.node.localVars ?? [])];
+    const builtinSpecLocals =
+      (options.node.commandId === 'repeat' || options.node.commandId === 'for_each') &&
+      CommandRegistry.isBuiltinId(options.node.commandId)
+        ? (CommandRegistry.getSpec(options.node.commandId)?.localVars ?? [])
+        : [];
+    const builtinLocalNames: Record<string, string> = {
+      ...(options.node.builtinLocalNames ?? {}),
+    };
+
+    const render = (): void => {
+      clearElement(this.modalRootEl);
+      this.modalRootEl.hidden = false;
+
+      const card = el('div', { className: 'modal-card' });
+      card.appendChild(
+        el(
+          'div',
+          { className: 'sheet-header' },
+          el('span', undefined, `${options.title} のローカル変数設定`),
+          el(
+            'button',
+            {
+              className: 'icon-btn',
+              type: 'button',
+              ariaLabel: '閉じる',
+              onClick: () => this.close(),
+            },
+            '✖',
+          ),
+        ),
+      );
+
+      if (builtinSpecLocals.length > 0) {
+        card.appendChild(
+          el('div', { className: 'slot-header' }, '組み込みローカル変数（名前のみ変更可）'),
+        );
+        for (const blv of builtinSpecLocals) {
+          const nameInput = document.createElement('input');
+          nameInput.type = 'text';
+          nameInput.maxLength = 50;
+          nameInput.value = builtinLocalNames[blv.id] ?? blv.name;
+          nameInput.placeholder = blv.name;
+          nameInput.style.flex = '1 1 0';
+          nameInput.style.minWidth = '0';
+          nameInput.style.minHeight = '36px';
+          nameInput.style.padding = '4px 8px';
+          nameInput.addEventListener('input', () => {
+            const val = nameInput.value.slice(0, 50);
+            if (val.trim()) {
+              builtinLocalNames[blv.id] = val;
+            } else {
+              delete builtinLocalNames[blv.id];
+            }
+          });
+          card.appendChild(
+            el(
+              'div',
+              { className: 'var-def-row' },
+              el('span', { className: 'arg-label' }, '_'),
+              nameInput,
+            ),
+          );
+        }
+        card.appendChild(
+          el('div', { className: 'slot-header' }, '追加ローカル変数'),
+        );
+      }
+
+      for (let i = 0; i < localVars.length; i++) {
+        const item = localVars[i];
+        if (!item) continue;
+
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 50;
+        nameInput.value = item.name;
+        nameInput.placeholder = `ローカル変数${i + 1}`;
+        nameInput.style.flex = '1 1 0';
+        nameInput.style.minWidth = '0';
+        nameInput.style.minHeight = '36px';
+        nameInput.style.padding = '4px 8px';
+        nameInput.addEventListener('input', () => {
+          localVars[i] = { ...item, name: nameInput.value.slice(0, 50) };
+        });
+
+        const typeSelect = document.createElement('select');
+        typeSelect.className = 'var-type-select';
+        const curType: VarType = item.varType ?? 'scalar';
+        for (const [val, label] of [
+          ['scalar', '数値'],
+          ['array1d', '1次元'],
+          ['array2d', '2次元'],
+        ] as const) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = label;
+          if (curType === val) opt.selected = true;
+          typeSelect.appendChild(opt);
+        }
+        typeSelect.addEventListener('change', () => {
+          const nextType = typeSelect.value as VarType;
+          localVars[i] = { ...item, varType: nextType };
+        });
+
+        const row = el(
+          'div',
+          { className: 'var-def-row' },
+          nameInput,
+          typeSelect,
+          el(
+            'button',
+            {
+              className: 'row-tool-btn',
+              type: 'button',
+              disabled: i === 0,
+              onClick: () => {
+                const prev = localVars[i - 1];
+                const cur = localVars[i];
+                if (prev && cur) {
+                  localVars[i - 1] = cur;
+                  localVars[i] = prev;
+                  render();
+                }
+              },
+            },
+            '▲',
+          ),
+          el(
+            'button',
+            {
+              className: 'row-tool-btn',
+              type: 'button',
+              disabled: i >= localVars.length - 1,
+              onClick: () => {
+                const next = localVars[i + 1];
+                const cur = localVars[i];
+                if (next && cur) {
+                  localVars[i + 1] = cur;
+                  localVars[i] = next;
+                  render();
+                }
+              },
+            },
+            '▼',
+          ),
+          el(
+            'button',
+            {
+              className: 'row-tool-btn is-danger',
+              type: 'button',
+              onClick: () => {
+                localVars.splice(i, 1);
+                render();
+              },
+            },
+            '✖',
+          ),
+        );
+        card.appendChild(row);
+      }
+
+      card.appendChild(
+        el(
+          'button',
+          {
+            className: 'slot-add-btn',
+            type: 'button',
+            onClick: () => {
+              localVars.push({
+                id: generateId(),
+                name: `ローカル変数${localVars.length + 1}`,
+                allowedTypes: ['Number', 'Variable'],
+              });
+              render();
+            },
+          },
+          '＋ ローカル変数を追加',
+        ),
+      );
+
+      card.appendChild(
+        el(
+          'button',
+          {
+            className: 'footer-btn-primary',
+            type: 'button',
+            onClick: () => {
+              options.onSave(
+                localVars,
+                builtinSpecLocals.length > 0 ? builtinLocalNames : undefined,
+              );
+              this.close();
+            },
+          },
+          '決定',
+        ),
+      );
+
+      this.modalRootEl.onclick = (ev) => {
+        if (ev.target === this.modalRootEl) this.close();
+      };
+      this.modalRootEl.appendChild(card);
+    };
+
+    render();
+  }
+
+  /**
+   * オリジナル定義（define）の仮引数・ローカル変数・戻り値を設定するモーダルを開きます。
    */
   openDefineSettings(options: {
     defineNode: CommandNode;
     onSave: (
       nextParams: readonly ParamDef[],
       nextLocalVars: readonly ParamDef[],
-      nextReturnCount: number,
+      nextReturns: readonly ParamDef[],
     ) => void;
   }): void {
     let params: ParamDef[] = [...(options.defineNode.params ?? [])];
     let localVars: ParamDef[] = [...(options.defineNode.localVars ?? [])];
-    let returnCount = Math.max(
-      0,
-      Math.floor(options.defineNode.returnCount ?? 0),
-    );
+    let returns: ParamDef[] = options.defineNode.returns
+      ? [...options.defineNode.returns]
+      : Array.from(
+          { length: Math.max(0, Math.floor(options.defineNode.returnCount ?? 0)) },
+          (_, idx) => ({
+            id: generateId(),
+            name: `戻り値${idx + 1}`,
+            allowedTypes: ['Number', 'Variable'] as const,
+          }),
+        );
 
     const renderVarList = (
       card: HTMLElement,
@@ -216,17 +451,38 @@ export class ParamEditorModal {
         nameInput.maxLength = 50;
         nameInput.value = item.name;
         nameInput.placeholder = `${placeholderPrefix}${i + 1}`;
-        nameInput.style.flex = '1';
+        nameInput.style.flex = '1 1 0';
+        nameInput.style.minWidth = '0';
         nameInput.style.minHeight = '38px';
         nameInput.style.padding = '4px 8px';
         nameInput.addEventListener('input', () => {
           list[i] = { ...item, name: nameInput.value.slice(0, 50) };
         });
 
+        const typeSelect = document.createElement('select');
+        typeSelect.className = 'var-type-select';
+        const curType: VarType = item.varType ?? 'scalar';
+        for (const [val, label] of [
+          ['scalar', '数値'],
+          ['array1d', '1次元'],
+          ['array2d', '2次元'],
+        ] as const) {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = label;
+          if (curType === val) opt.selected = true;
+          typeSelect.appendChild(opt);
+        }
+        typeSelect.addEventListener('change', () => {
+          const nextType = typeSelect.value as VarType;
+          list[i] = { ...item, varType: nextType };
+        });
+
         const row = el(
           'div',
-          { className: 'header-group' },
+          { className: 'var-def-row' },
           nameInput,
+          typeSelect,
           el(
             'button',
             {
@@ -322,61 +578,14 @@ export class ParamEditorModal {
         ),
       );
 
-      // 戻り値の個数設定（初期値 0）
-      const retInput = document.createElement('input');
-      retInput.type = 'number';
-      retInput.min = '0';
-      retInput.max = '16';
-      retInput.step = '1';
-      retInput.value = String(returnCount);
-      retInput.style.width = '64px';
-      retInput.style.minHeight = '36px';
-      retInput.style.textAlign = 'center';
-      retInput.addEventListener('change', () => {
-        const parsed = Math.floor(Number(retInput.value));
-        returnCount = Number.isFinite(parsed)
-          ? Math.max(0, Math.min(16, parsed))
-          : 0;
-        render();
-      });
-
-      const retRow = el(
-        'div',
-        { className: 'toggle-row' },
-        el('span', undefined, '戻り値の個数（Rバッジ）'),
-        el(
-          'div',
-          { className: 'header-group' },
-          el(
-            'button',
-            {
-              className: 'row-tool-btn',
-              type: 'button',
-              disabled: returnCount <= 0,
-              onClick: () => {
-                returnCount = Math.max(0, returnCount - 1);
-                render();
-              },
-            },
-            '−',
-          ),
-          retInput,
-          el(
-            'button',
-            {
-              className: 'row-tool-btn',
-              type: 'button',
-              disabled: returnCount >= 16,
-              onClick: () => {
-                returnCount = Math.min(16, returnCount + 1);
-                render();
-              },
-            },
-            '＋',
-          ),
-        ),
+      renderVarList(
+        card,
+        '戻り値一覧（Rバッジ）',
+        returns,
+        '戻り値',
+        '＋ 戻り値を追加',
+        render,
       );
-      card.appendChild(retRow);
 
       renderVarList(
         card,
@@ -403,7 +612,7 @@ export class ParamEditorModal {
             className: 'footer-btn-primary',
             type: 'button',
             onClick: () => {
-              options.onSave(params, localVars, returnCount);
+              options.onSave(params, localVars, returns);
               this.close();
             },
           },
@@ -425,7 +634,9 @@ export class ParamEditorModal {
     currentValue: ArgValue | null;
     project: Project;
     ancestors: readonly CommandNode[];
+    allowedVarTypes: readonly VarType[];
     rejectReadOnly: boolean;
+    alphabetOnly: boolean;
     selectedSpriteCat: string;
     onChangeSpriteCat: (catId: string) => void;
     onCommit: (val: ArgValue) => void;
@@ -435,16 +646,31 @@ export class ParamEditorModal {
         const input = document.createElement('input');
         input.type = 'text';
         input.maxLength = 50;
-        input.value =
+        const sanitizeAlphabet = (raw: string): string =>
+          raw.replace(/[^A-Za-z ]/g, '').toUpperCase().slice(0, 50);
+        const initialStr =
           opts.currentValue && opts.currentValue[0] === 'String'
             ? opts.currentValue[1]
             : '';
+        input.value = opts.alphabetOnly ? sanitizeAlphabet(initialStr) : initialStr;
+        if (opts.alphabetOnly) {
+          input.placeholder = '例: GAME OVER（半角英字とスペース）';
+          input.addEventListener('input', () => {
+            const cleaned = sanitizeAlphabet(input.value);
+            if (input.value !== cleaned) {
+              input.value = cleaned;
+            }
+          });
+        }
         input.style.minHeight = '44px';
         input.style.padding = '8px 10px';
         input.style.fontSize = '16px';
 
         const submit = (): void => {
-          opts.onCommit(['String', input.value.slice(0, 50)]);
+          const val = opts.alphabetOnly
+            ? sanitizeAlphabet(input.value)
+            : input.value.slice(0, 50);
+          opts.onCommit(['String', val]);
         };
         input.addEventListener('keydown', (ev) => {
           if (ev.key === 'Enter') {
@@ -518,9 +744,12 @@ export class ParamEditorModal {
 
       case 'Variable': {
         const vars = getAvailableVariables(opts.project, opts.ancestors);
-        const filtered = opts.rejectReadOnly
-          ? vars.filter((v) => !v.readOnly)
-          : vars;
+        const allowedVarTypes = opts.allowedVarTypes;
+        const filtered = vars.filter(
+          (v) =>
+            allowedVarTypes.includes(v.varType) &&
+            (!opts.rejectReadOnly || !v.readOnly),
+        );
 
         const wrap = el('div', { className: 'sheet-grid' });
         if (filtered.length === 0) {
@@ -528,13 +757,14 @@ export class ParamEditorModal {
             el(
               'div',
               { className: 'empty-hint' },
-              opts.rejectReadOnly
-                ? '書き込み可能な変数がありません。「変数」タブで追加してください。'
-                : '利用可能な変数がありません。',
+              '条件に合う変数・配列がありません。「変数」タブやローカル変数設定で追加してください。',
             ),
           );
           return wrap;
         }
+
+        const typeTag = (vt: VarType): string =>
+          vt === 'array1d' ? ' [1次元]' : vt === 'array2d' ? ' [2次元]' : '';
 
         for (const v of filtered) {
           const isCurrent =
@@ -548,7 +778,7 @@ export class ParamEditorModal {
                 type: 'button',
                 onClick: () => opts.onCommit(['Variable', v.id]),
               },
-              el('span', { className: 'cmd-pick-name' }, v.name),
+              el('span', { className: 'cmd-pick-name' }, `${v.name}${typeTag(v.varType)}`),
               el(
                 'span',
                 { className: 'cmd-pick-desc' },
@@ -558,6 +788,27 @@ export class ParamEditorModal {
           );
         }
         return wrap;
+      }
+
+      case 'SortOrder': {
+        const grid = el('div', { className: 'sheet-grid' });
+        for (const item of [
+          { val: 'asc' as const, label: '昇順（小さい順）' },
+          { val: 'desc' as const, label: '降順（大きい順）' },
+        ]) {
+          grid.appendChild(
+            el(
+              'button',
+              {
+                className: 'cmd-pick-btn',
+                type: 'button',
+                onClick: () => opts.onCommit(['SortOrder', item.val]),
+              },
+              el('span', { className: 'cmd-pick-name' }, item.label),
+            ),
+          );
+        }
+        return grid;
       }
 
       case 'Operator': {
@@ -615,19 +866,17 @@ export class ParamEditorModal {
             ),
           );
         }
-        if (customSprites.length > 0) {
-          catBar.appendChild(
-            el(
-              'button',
-              {
-                className: `cat-tab${opts.selectedSpriteCat === 'custom' ? ' is-active' : ''}`,
-                type: 'button',
-                onClick: () => opts.onChangeSpriteCat('custom'),
-              },
-              'カスタム',
-            ),
-          );
-        }
+        catBar.appendChild(
+          el(
+            'button',
+            {
+              className: `cat-tab${opts.selectedSpriteCat === 'custom' ? ' is-active' : ''}`,
+              type: 'button',
+              onClick: () => opts.onChangeSpriteCat('custom'),
+            },
+            'オリジナル',
+          ),
+        );
         container.appendChild(catBar);
 
         // 4列コンパクトグリッドで表示
@@ -636,6 +885,16 @@ export class ParamEditorModal {
           opts.currentValue?.[0] === 'Sprite' ? opts.currentValue[1] : null;
 
         if (opts.selectedSpriteCat === 'custom') {
+          if (customSprites.length === 0) {
+            container.appendChild(
+              el(
+                'div',
+                { className: 'empty-hint' },
+                '「画像」タブからオリジナル画像を追加できます。',
+              ),
+            );
+            return container;
+          }
           for (const cs of customSprites) {
             const preview = document.createElement('canvas');
             preview.width = 32;
@@ -729,7 +988,7 @@ export class ParamEditorModal {
 
   private drawRawPixelsPreview(
     canvas: HTMLCanvasElement,
-    pixels: Uint8Array,
+    pixels: readonly number[] | Uint8Array,
   ): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;

@@ -10,11 +10,13 @@ import type {
   Diagnostic,
   GamepadButton,
   OperatorSymbol,
+  ParamDef,
   Project,
   ScopedVariableInfo,
+  VarType,
 } from './types.js';
 
-const VALID_OPERATORS = new Set<OperatorSymbol>(['+', '-', '*', '/', '%']);
+const VALID_OPERATORS = new Set<OperatorSymbol>(['+', '-', '*', '/', '%', '^']);
 const VALID_COMPARISONS = new Set<ComparisonSymbol>([
   '==',
   '!=',
@@ -51,8 +53,12 @@ export function validateProject(project: Project): readonly Diagnostic[] {
       defineMap.set(cmd.id, cmd);
     }
   }
+  const customSpriteMap = new Map<string, string>(
+    (project.sprites ?? []).map((s) => [s.id, s.name]),
+  );
   const calledDefineIds = new Set<string>();
   const usedVariableIds = new Set<string>();
+  const nodesWithLocalVars: CommandNode[] = [];
 
   const visitList = (
     nodes: readonly CommandNode[],
@@ -60,7 +66,10 @@ export function validateProject(project: Project): readonly Diagnostic[] {
   ): void => {
     const isTopLevel = ancestors.length === 0;
     const isInsideLoop = ancestors.some(
-      (a) => a.commandId === 'loop' || a.commandId === 'repeat',
+      (a) =>
+        a.commandId === 'loop' ||
+        a.commandId === 'repeat' ||
+        a.commandId === 'for_each',
     );
     const enclosingDefine = ancestors.find((a) => a.commandId === 'define');
     const isInsideDefine = enclosingDefine !== undefined;
@@ -96,9 +105,12 @@ export function validateProject(project: Project): readonly Diagnostic[] {
             target: 'node',
           });
         } else {
-          const returnCount = Math.max(0, Math.floor(defNode.returnCount ?? 0));
+          const returns = defNode.returns;
+          const returnCount = returns
+            ? returns.length
+            : Math.max(0, Math.floor(defNode.returnCount ?? 0));
           if (returnCount > 0) {
-            validateReturnTargets(node, returnCount, varMap, diagnostics);
+            validateReturnTargets(node, returns, returnCount, varMap, diagnostics);
           }
         }
       } else if (CommandRegistry.isBuiltinId(node.commandId)) {
@@ -160,17 +172,28 @@ export function validateProject(project: Project): readonly Diagnostic[] {
         }
       }
 
+      if ((node.localVars?.length ?? 0) > 0 && node.commandId !== 'define') {
+        nodesWithLocalVars.push(node);
+      }
+
       // 2. パラメータ（arguments）の検証
       const paramSpecs = CommandRegistry.resolveParams(
         node,
         project,
         enclosingDefine,
+        ancestors,
       );
+      const argVarMap =
+        node.commandId === 'loop' && (node.localVars?.length ?? 0) > 0
+          ? new Map<string, ScopedVariableInfo>(
+              getAvailableVariables(project, [...ancestors, node]).map((v) => [v.id, v]),
+            )
+          : varMap;
       for (let i = 0; i < paramSpecs.length; i++) {
         const paramSpec = paramSpecs[i];
         if (!paramSpec) continue;
         const argVal = node.arguments[i] ?? null;
-        validateArgument(node, i, argVal, paramSpec, varMap, diagnostics);
+        validateArgument(node, i, argVal, paramSpec, argVarMap, customSpriteMap, diagnostics);
       }
 
       // 3. 子スロットの再帰検証
@@ -204,7 +227,47 @@ export function validateProject(project: Project): readonly Diagnostic[] {
     }
   }
 
-  // 5. 未使用の定義ローカル変数の警告
+  // 5. 未使用のローカル変数の警告（定義＋その他コンテナ）
+  for (const cNode of nodesWithLocalVars) {
+    const cName = CommandRegistry.isBuiltinId(cNode.commandId)
+      ? (CommandRegistry.getSpec(cNode.commandId)?.name ?? cNode.commandId)
+      : cNode.commandId;
+    for (const lv of cNode.localVars ?? []) {
+      if (!usedVariableIds.has(lv.id)) {
+        const disp = lv.name.startsWith('_') ? lv.name : `_${lv.name || 'ローカル変数'}`;
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: cNode.id,
+          commandId: cNode.commandId,
+          message: `「${cName}」のローカル変数「${disp}」はどこからも使用されていません。`,
+          target: 'node',
+        });
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const lv of cNode.localVars ?? []) {
+      const t = lv.name.trim();
+      const k = !t ? '' : t.startsWith('_') ? t : `_${t}`;
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    const warned = new Set<string>();
+    for (const lv of cNode.localVars ?? []) {
+      const t = lv.name.trim();
+      const k = !t ? '' : t.startsWith('_') ? t : `_${t}`;
+      if ((counts.get(k) ?? 0) > 1 && !warned.has(k)) {
+        warned.add(k);
+        const disp = k || '(名称未設定)';
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: cNode.id,
+          commandId: cNode.commandId,
+          message: `「${cName}」のローカル変数「${disp}」の名前が重複しています。`,
+          target: 'node',
+        });
+      }
+    }
+  }
+
   for (const def of defineMap.values()) {
     const defNameArg = def.arguments[0];
     const defName =
@@ -317,6 +380,27 @@ export function validateProject(project: Project): readonly Diagnostic[] {
     }
   }
 
+  // 7. オリジナル画像名の重複チェック（警告）
+  const spriteNameCounts = new Map<string, number>();
+  for (const sp of project.sprites ?? []) {
+    const key = sp.name.trim();
+    spriteNameCounts.set(key, (spriteNameCounts.get(key) ?? 0) + 1);
+  }
+  for (const sp of project.sprites ?? []) {
+    const key = sp.name.trim();
+    if ((spriteNameCounts.get(key) ?? 0) > 1) {
+      const disp = key || '(名称未設定)';
+      diagnostics.push({
+        severity: 'warning',
+        nodeId: '',
+        commandId: 'start',
+        message: `画像「${disp}」の名前が重複しています。`,
+        target: 'sprite',
+        spriteId: sp.id,
+      });
+    }
+  }
+
   return diagnostics;
 }
 
@@ -329,13 +413,22 @@ export function hasBlockingErrors(diagnostics: readonly Diagnostic[]): boolean {
 
 function validateReturnTargets(
   node: CommandNode,
+  returns: readonly ParamDef[] | undefined,
   returnCount: number,
   varMap: ReadonlyMap<string, ScopedVariableInfo>,
   diagnostics: Diagnostic[],
 ): void {
   const targets = node.returnTargets ?? [];
+  const typeNameMap: Record<VarType, string> = {
+    scalar: '数値',
+    array1d: '1次元配列',
+    array2d: '2次元配列',
+  };
+
   for (let i = 0; i < returnCount; i++) {
     const target = targets[i] ?? null;
+    const retDef = returns?.[i];
+    const retLabel = retDef?.name.trim() || `戻り値${i + 1}`;
     if (!target) {
       // 未設定のスロットは受け取らずに破棄するためエラーにしない
       continue;
@@ -347,7 +440,7 @@ function validateReturnTargets(
         severity: 'error',
         nodeId: node.id,
         commandId: node.commandId,
-        message: `戻り値${i + 1}の格納先に指定された変数が存在しないかスコープ外です。`,
+        message: `「${retLabel}」の格納先に指定された変数が存在しないかスコープ外です。`,
         target: 'returnTarget',
         argIndex: i,
       });
@@ -359,7 +452,19 @@ function validateReturnTargets(
         severity: 'error',
         nodeId: node.id,
         commandId: node.commandId,
-        message: `読取専用の変数「${varInfo.name}」には戻り値${i + 1}を代入できません。`,
+        message: `読取専用の変数「${varInfo.name}」には「${retLabel}」を代入できません。`,
+        target: 'returnTarget',
+        argIndex: i,
+      });
+    }
+
+    const expectedType: VarType = retDef?.varType ?? 'scalar';
+    if (varInfo.varType !== expectedType) {
+      diagnostics.push({
+        severity: 'error',
+        nodeId: node.id,
+        commandId: node.commandId,
+        message: `「${retLabel}」の格納先には${typeNameMap[expectedType]}型の変数を指定してください。`,
         target: 'returnTarget',
         argIndex: i,
       });
@@ -373,9 +478,11 @@ function validateArgument(
   arg: ArgValue | null,
   spec: CommandParamSpec,
   varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  customSpriteMap: ReadonlyMap<string, string>,
   diagnostics: Diagnostic[],
 ): void {
   if (arg === null) {
+    if (spec.optional) return;
     diagnostics.push({
       severity: spec.warnOnlyWhenUnset ? 'warning' : 'error',
       nodeId: node.id,
@@ -414,6 +521,15 @@ function validateArgument(
           target: 'arg',
           argIndex,
         });
+      } else if (spec.alphabetOnly && !/^[A-Za-z ]*$/.test(rawValue)) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」には半角英字とスペースのみ指定できます。`,
+          target: 'arg',
+          argIndex,
+        });
       } else if (spec.warnOnlyWhenUnset && rawValue.trim().length === 0) {
         diagnostics.push({
           severity: 'warning',
@@ -448,12 +564,24 @@ function validateArgument(
 
     case 'Variable': {
       const varInfo = varMap.get(rawValue);
+      const allowedVarTypes: readonly VarType[] = spec.allowedVarTypes ?? ['scalar'];
       if (!varInfo) {
         diagnostics.push({
           severity: 'error',
           nodeId: node.id,
           commandId: node.commandId,
           message: `引数「${spec.name}」に指定された変数が存在しないかスコープ外です。`,
+          target: 'arg',
+          argIndex,
+        });
+      } else if (!allowedVarTypes.includes(varInfo.varType)) {
+        const typeLabel = (vt: VarType): string =>
+          vt === 'array1d' ? '1次元配列' : vt === 'array2d' ? '2次元配列' : '数値変数';
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」には${allowedVarTypes.map(typeLabel).join('または')}を指定してください。`,
           target: 'arg',
           argIndex,
         });
@@ -499,12 +627,26 @@ function validateArgument(
     }
 
     case 'Sprite': {
-      if (!SpriteCatalog.has(rawValue)) {
+      if (!SpriteCatalog.has(rawValue) && !customSpriteMap.has(rawValue)) {
         diagnostics.push({
           severity: 'error',
           nodeId: node.id,
           commandId: node.commandId,
           message: `引数「${spec.name}」に未登録の画像ID（${rawValue}）が指定されています。`,
+          target: 'arg',
+          argIndex,
+        });
+      }
+      break;
+    }
+
+    case 'SortOrder': {
+      if (rawValue !== 'asc' && rawValue !== 'desc') {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」に不正な並び順が指定されています。`,
           target: 'arg',
           argIndex,
         });

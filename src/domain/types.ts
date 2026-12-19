@@ -9,7 +9,13 @@
 /** プロジェクトスキーマバージョン（現在は 1 固定） */
 export type ProjectSchemaVersion = 1;
 
-/** パラメータ入力ダイアログおよびデータ上で扱う7種類の型名 */
+/** 変数のデータ型 */
+export type VarType = 'scalar' | 'array1d' | 'array2d';
+
+/** 配列ソートの並び順 */
+export type SortOrder = 'asc' | 'desc';
+
+/** パラメータ入力ダイアログおよびデータ上で扱う型名 */
 export type ArgType =
   | 'String'
   | 'Number'
@@ -17,10 +23,11 @@ export type ArgType =
   | 'Operator'
   | 'Comparison'
   | 'Sprite'
-  | 'Gamepad';
+  | 'Gamepad'
+  | 'SortOrder';
 
 /** 四則演算子（演算コマンド用） */
-export type OperatorSymbol = '+' | '-' | '*' | '/' | '%';
+export type OperatorSymbol = '+' | '-' | '*' | '/' | '%' | '^';
 
 /** 比較演算子（条件分岐・条件ループ用） */
 export type ComparisonSymbol = '==' | '!=' | '>' | '<' | '>=' | '<=';
@@ -39,20 +46,26 @@ export type ArgValue =
   | readonly ['Operator', OperatorSymbol]
   | readonly ['Comparison', ComparisonSymbol]
   | readonly ['Sprite', string]
-  | readonly ['Gamepad', GamepadButton];
+  | readonly ['Gamepad', GamepadButton]
+  | readonly ['SortOrder', SortOrder];
 
 /** グローバル変数定義 */
 export interface Variable {
   readonly id: string;
   readonly name: string;
+  readonly varType?: VarType;
   readonly initial: number;
+  readonly initialLength?: number;
+  readonly initialRows?: number;
+  readonly initialCols?: number;
   readonly readOnly: boolean;
 }
 
-/** オリジナル定義（define）の仮引数定義 */
+/** オリジナル定義（define）およびコンテナローカル変数の定義 */
 export interface ParamDef {
   readonly id: string;
   readonly name: string;
+  readonly varType?: VarType;
   readonly allowedTypes: readonly ('Number' | 'Variable')[];
 }
 
@@ -63,21 +76,35 @@ export type BuiltinCommandId =
   | 'tap'
   | 'gamepad'
   | 'update'
-  // スプライト（8種）
+  // スプライト（11種）
   | 'show'
   | 'delete'
   | 'clear'
+  | 'clear_rect'
   | 'rotate'
   | 'flip_x'
   | 'flip_y'
   | 'scale'
   | 'invert'
-  // 計算（3種）
+  | 'show_number'
+  | 'show_text'
+  // 計算（13種）
   | 'assignment'
   | 'operation'
   | 'random'
-  // 制御（8種）
+  | 'floor'
+  | 'ceil'
+  | 'round'
+  | 'trunc'
+  | 'abs'
+  | 'sqrt'
+  | 'min'
+  | 'max'
+  | 'clamp'
+  | 'sign'
+  // 制御（9種）
   | 'if'
+  | 'if_button'
   | 'loop'
   | 'repeat'
   | 'continue'
@@ -85,6 +112,31 @@ export type BuiltinCommandId =
   | 'end'
   | 'wait'
   | 'return'
+  // 配列（24種）
+  | 'array_init_1d'
+  | 'array_init_2d'
+  | 'array_get_1d'
+  | 'array_get_2d'
+  | 'array_set_1d'
+  | 'array_set_2d'
+  | 'array_get_row'
+  | 'array_set_row'
+  | 'array_len'
+  | 'array_find_1d'
+  | 'array_find_2d'
+  | 'array_includes'
+  | 'array_slice'
+  | 'array_push'
+  | 'array_pop'
+  | 'array_unshift'
+  | 'array_shift'
+  | 'array_sort'
+  | 'array_unique'
+  | 'array_reverse'
+  | 'array_remove_at'
+  | 'array_insert_at'
+  | 'array_fill'
+  | 'for_each'
   // オリジナル（1種）
   | 'define';
 
@@ -111,18 +163,31 @@ export interface CommandNode {
   readonly slots: CommandSlots;
   /** define コマンド固有：仮引数リスト */
   readonly params?: readonly ParamDef[];
-  /** define コマンド固有：ローカル変数リスト */
+  /** コンテナコマンド固有：ローカル変数リスト */
   readonly localVars?: readonly ParamDef[];
-  /** define コマンド固有：戻り値の個数（0以上、初期値0） */
+  /** repeat / for_each 固有：組み込みローカル変数の表示名オーバーライド（キー: 'index' | 'item'） */
+  readonly builtinLocalNames?: Readonly<Record<string, string>>;
+  /** define コマンド固有：戻り値一覧（名前・型付き） */
+  readonly returns?: readonly ParamDef[];
+  /** define コマンド固有：戻り値の個数（0以上、後方互換用） */
   readonly returnCount?: number;
   /** 自作コマンド呼び出し（original:<id>）固有：戻り値格納先の変数リスト */
   readonly returnTargets?: readonly (readonly ['Variable', string] | null)[];
+}
+
+/** ユーザー作成のオリジナル8×8ドット絵 */
+export interface CustomSprite {
+  readonly id: string;
+  readonly name: string;
+  /** 64要素（8×8）の2値ピクセル（0 = 黒透明 / 1 = 純白） */
+  readonly pixels: readonly number[];
 }
 
 /** プロジェクト全体のルートデータ構造 */
 export interface Project {
   readonly version: ProjectSchemaVersion;
   readonly variables: readonly Variable[];
+  readonly sprites?: readonly CustomSprite[];
   readonly commands: readonly CommandNode[];
 }
 
@@ -159,7 +224,7 @@ export interface SpriteAssetDef {
 }
 
 /** コマンドのカテゴリ（UI分類用） */
-export type CommandCategory = 'event' | 'sprite' | 'calc' | 'control' | 'original';
+export type CommandCategory = 'event' | 'sprite' | 'calc' | 'array' | 'control' | 'original';
 
 /** コマンドの配置可能階層ルール */
 export type PlacementRule = 'top-only' | 'nested' | 'loop-only' | 'define-only';
@@ -168,10 +233,16 @@ export type PlacementRule = 'top-only' | 'nested' | 'loop-only' | 'define-only';
 export interface CommandParamSpec {
   readonly name: string;
   readonly allowedTypes: readonly ArgType[];
+  /** Variable 選択時に許可する変数型（省略時は ['scalar']） */
+  readonly allowedVarTypes?: readonly VarType[];
+  /** true の場合、未設定（null）でもエラー・警告にしない */
+  readonly optional?: boolean;
   /** true の場合、読取専用変数（readOnly: true）の指定をエラーとする */
   readonly rejectReadOnly?: boolean;
   /** 未設定（null）時にエラーではなく警告扱いとする場合 true（defineの名前など） */
   readonly warnOnlyWhenUnset?: boolean;
+  /** true の場合、半角英字とスペースのみ入力を許可（文字表示コマンド用） */
+  readonly alphabetOnly?: boolean;
 }
 
 /** イベント等が提供する固有ローカル変数 */
@@ -212,9 +283,10 @@ export interface Diagnostic {
   readonly nodeId: string;
   readonly commandId: CommandId;
   readonly message: string;
-  readonly target: 'node' | 'arg' | 'returnTarget' | 'variable';
+  readonly target: 'node' | 'arg' | 'returnTarget' | 'variable' | 'sprite';
   readonly argIndex?: number;
   readonly variableId?: string;
+  readonly spriteId?: string;
 }
 
 /** ツリー内のノード位置情報 */
@@ -229,6 +301,7 @@ export interface NodeLocation {
 export interface ScopedVariableInfo {
   readonly id: string;
   readonly name: string;
+  readonly varType: VarType;
   readonly readOnly: boolean;
   readonly scope: 'local' | 'global';
   readonly sourceLabel: string;

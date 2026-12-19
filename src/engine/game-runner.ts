@@ -5,6 +5,7 @@ import {
   ExecutionAbortedError,
   ExecutionRuntimeError,
   RuntimeContext,
+  type RuntimeValue,
 } from './runtime-context.js';
 
 /** ゲーム実行状態 */
@@ -31,12 +32,13 @@ export class GameRunner {
   private status: RunnerStatus = 'idle';
   private project: Project | null = null;
   private board = new BoardState();
-  private globals = new Map<string, number>();
+  private globals = new Map<string, RuntimeValue>();
   private interpreter: CommandInterpreter | null = null;
   private abortController: AbortController | null = null;
 
   private rafId: number | null = null;
   private lastFrameTime = 0;
+  private lastUpdateTime: number | null = null;
   private accumulatorMs = 0;
   private isUpdateEventRunning = false;
 
@@ -74,10 +76,25 @@ export class GameRunner {
 
     this.project = project;
     this.board = new BoardState();
-    this.globals = new Map(project.variables.map((v) => [v.id, v.initial]));
+    this.globals = new Map(
+      project.variables.map((v): [string, RuntimeValue] => {
+        if (v.varType === 'array1d') {
+          const len = Math.max(0, Math.min(10000, Math.trunc(v.initialLength ?? 0)));
+          return [v.id, new Array<number>(len).fill(0)];
+        }
+        if (v.varType === 'array2d') {
+          const rows = Math.max(0, Math.min(1000, Math.trunc(v.initialRows ?? 0)));
+          const rawCols = Math.max(0, Math.min(1000, Math.trunc(v.initialCols ?? 0)));
+          const cols = rows > 0 && rows * rawCols > 10000 ? Math.floor(10000 / rows) : rawCols;
+          return [v.id, Array.from({ length: rows }, () => new Array<number>(cols).fill(0))];
+        }
+        return [v.id, v.initial];
+      }),
+    );
     this.pressedButtons.clear();
     this.isUpdateEventRunning = false;
     this.accumulatorMs = 0;
+    this.lastUpdateTime = null;
 
     const controller = new AbortController();
     this.abortController = controller;
@@ -87,6 +104,7 @@ export class GameRunner {
       board: this.board,
       isPaused: () => this.status === 'paused',
       onBoardUpdated: () => this.onRender(this.board),
+      isButtonPressed: (btn) => this.pressedButtons.has(btn),
     });
 
     this.setStatus('running');
@@ -111,6 +129,7 @@ export class GameRunner {
   pause(): void {
     if (this.status !== 'running') return;
     this.setStatus('paused');
+    this.lastUpdateTime = null;
     this.releaseAllInputs();
   }
 
@@ -132,6 +151,7 @@ export class GameRunner {
       this.abortController = null;
     }
     this.isUpdateEventRunning = false;
+    this.lastUpdateTime = null;
     this.releaseAllInputs();
     this.interpreter = null;
     this.project = null;
@@ -235,6 +255,14 @@ export class GameRunner {
     const updateEvents = this.getTopEvents('update');
     if (updateEvents.length === 0) return;
 
+    const now = performance.now();
+    const dt =
+      this.lastUpdateTime === null
+        ? 0
+        : Math.min(0.2, Math.max(0, (now - this.lastUpdateTime) / 1000));
+    this.lastUpdateTime = now;
+    const locals = new Map<string, RuntimeValue>([['dt', dt]]);
+
     const signal = this.abortController.signal;
     this.isUpdateEventRunning = true;
 
@@ -242,7 +270,7 @@ export class GameRunner {
       try {
         for (const ev of updateEvents) {
           if (signal.aborted || this.status === 'idle') break;
-          const ok = await this.runEventSafely(ev, undefined, signal);
+          const ok = await this.runEventSafely(ev, locals, signal);
           if (!ok) break;
         }
       } finally {
@@ -251,9 +279,13 @@ export class GameRunner {
     })();
   }
 
+  getGlobals(): ReadonlyMap<string, RuntimeValue> {
+    return this.globals;
+  }
+
   private async runEventSafely(
     eventNode: CommandNode,
-    locals: ReadonlyMap<string, number> | undefined,
+    locals: ReadonlyMap<string, RuntimeValue> | undefined,
     signal: AbortSignal,
   ): Promise<boolean> {
     if (!this.interpreter) return false;

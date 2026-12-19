@@ -55,7 +55,11 @@ export function createCopiedVariable(
   return {
     id: `v_${generateId()}`,
     name: nextSequentialVariableName(source.name, existingNames),
+    ...(source.varType ? { varType: source.varType } : {}),
     initial: source.initial,
+    ...(source.initialLength !== undefined ? { initialLength: source.initialLength } : {}),
+    ...(source.initialRows !== undefined ? { initialRows: source.initialRows } : {}),
+    ...(source.initialCols !== undefined ? { initialCols: source.initialCols } : {}),
     readOnly: source.readOnly,
   };
 }
@@ -164,12 +168,16 @@ export function getAvailableVariables(
     if (CommandRegistry.isBuiltinId(anc.commandId)) {
       const spec = CommandRegistry.getSpec(anc.commandId);
       if (spec?.localVars) {
+        const isPerNodeLoop = anc.commandId === 'repeat' || anc.commandId === 'for_each';
         for (const lv of spec.localVars) {
-          if (!seenLocalIds.has(lv.id)) {
-            seenLocalIds.add(lv.id);
+          const varId = isPerNodeLoop ? `${anc.id}::${lv.id}` : lv.id;
+          if (!seenLocalIds.has(varId)) {
+            seenLocalIds.add(varId);
+            const rawName = anc.builtinLocalNames?.[lv.id]?.trim() || lv.name;
             locals.push({
-              id: lv.id,
-              name: lv.name.startsWith('_') ? lv.name : `_${lv.name}`,
+              id: varId,
+              name: rawName.startsWith('_') ? rawName : `_${rawName}`,
+              varType: 'scalar',
               readOnly: true,
               scope: 'local',
               sourceLabel: spec.name,
@@ -177,9 +185,11 @@ export function getAvailableVariables(
           }
         }
       }
+
+      let sourceLabel = spec?.name ?? anc.commandId;
       if (anc.commandId === 'define') {
         const defNameArg = anc.arguments[0];
-        const defLabel =
+        sourceLabel =
           defNameArg && defNameArg[0] === 'String' && defNameArg[1].trim()
             ? defNameArg[1]
             : '定義';
@@ -189,24 +199,27 @@ export function getAvailableVariables(
             locals.push({
               id: p.id,
               name: p.name || '引数',
+              varType: p.varType ?? 'scalar',
               readOnly: false,
               scope: 'local',
-              sourceLabel: defLabel,
+              sourceLabel,
             });
           }
         }
-        for (const lv of anc.localVars ?? []) {
-          if (!seenLocalIds.has(lv.id)) {
-            seenLocalIds.add(lv.id);
-            const rawName = lv.name || 'ローカル変数';
-            locals.push({
-              id: lv.id,
-              name: rawName.startsWith('_') ? rawName : `_${rawName}`,
-              readOnly: false,
-              scope: 'local',
-              sourceLabel: defLabel,
-            });
-          }
+      }
+
+      for (const lv of anc.localVars ?? []) {
+        if (!seenLocalIds.has(lv.id)) {
+          seenLocalIds.add(lv.id);
+          const rawName = lv.name || 'ローカル変数';
+          locals.push({
+            id: lv.id,
+            name: rawName.startsWith('_') ? rawName : `_${rawName}`,
+            varType: lv.varType ?? 'scalar',
+            readOnly: false,
+            scope: 'local',
+            sourceLabel,
+          });
         }
       }
     }
@@ -215,6 +228,7 @@ export function getAvailableVariables(
   const globals: ScopedVariableInfo[] = project.variables.map((v) => ({
     id: v.id,
     name: v.name || '(名称未設定)',
+    varType: v.varType ?? 'scalar',
     readOnly: v.readOnly,
     scope: 'global',
     sourceLabel: 'プロジェクト変数',
@@ -238,7 +252,9 @@ export function createDefaultCommandNode(
       (c) => c.commandId === 'define' && c.id === defId,
     );
     const paramCount = defNode?.params?.length ?? 0;
-    const returnCount = Math.max(0, Math.floor(defNode?.returnCount ?? 0));
+    const returnCount = defNode?.returns
+      ? defNode.returns.length
+      : Math.max(0, Math.floor(defNode?.returnCount ?? 0));
     return {
       id,
       commandId,
@@ -254,7 +270,7 @@ export function createDefaultCommandNode(
   const slots: CommandSlots = hasBody
     ? {
         body: [],
-        ...(commandId === 'if' ? { elseBody: [] } : {}),
+        ...(commandId === 'if' || commandId === 'if_button' ? { elseBody: [] } : {}),
       }
     : {};
 
@@ -270,6 +286,7 @@ export function createDefaultCommandNode(
       ...base,
       params: [],
       localVars: [],
+      returns: [],
       returnCount: 0,
     };
   }
@@ -297,7 +314,7 @@ function mapCommandList(
     if (cmd.slots.body) {
       nextBody = mapCommandList(cmd.slots.body, fn, cmd.id, 'body');
     }
-    if (cmd.slots.elseBody !== undefined || cmd.commandId === 'if') {
+    if (cmd.slots.elseBody !== undefined || cmd.commandId === 'if' || cmd.commandId === 'if_button') {
       const baseElse = cmd.slots.elseBody ?? [];
       const resElse = mapCommandList(baseElse, fn, cmd.id, 'elseBody');
       if (resElse !== baseElse) {
@@ -503,6 +520,35 @@ export function deleteVariable(project: Project, variableId: string): Project {
 }
 
 /**
+ * オリジナル画像を削除し、ツリー全体のコマンド引数にある該当画像への参照を未設定（null）へ戻します。
+ */
+export function deleteCustomSprite(project: Project, spriteId: string): Project {
+  const prevSprites = project.sprites ?? [];
+  const nextSprites = prevSprites.filter((s) => s.id !== spriteId);
+  if (nextSprites.length === prevSprites.length) return project;
+
+  const nextCommands = mapAllNodes(project.commands, (cmd) => {
+    let argChanged = false;
+    const nextArgs = cmd.arguments.map((arg) => {
+      if (arg && arg[0] === 'Sprite' && arg[1] === spriteId) {
+        argChanged = true;
+        return null;
+      }
+      return arg;
+    });
+
+    if (!argChanged) return cmd;
+    return { ...cmd, arguments: nextArgs };
+  });
+
+  return {
+    ...project,
+    sprites: nextSprites,
+    commands: nextCommands,
+  };
+}
+
+/**
  * オリジナル定義（define）の仮引数リスト・ローカル変数リスト・戻り値個数を更新し、
  * ツリー内の全呼び出しコマンドの実引数・戻り値先および定義内の return コマンドを自動同期します。
  */
@@ -511,14 +557,14 @@ export function updateDefineSignature(
   defineId: string,
   nextParams: readonly ParamDef[],
   nextLocalVars: readonly ParamDef[],
-  nextReturnCount: number,
+  nextReturns: readonly ParamDef[],
 ): Project {
   const defNode = project.commands.find(
     (c) => c.commandId === 'define' && c.id === defineId,
   );
   if (!defNode) return project;
 
-  const normalizedReturnCount = Math.max(0, Math.floor(nextReturnCount));
+  const normalizedReturnCount = nextReturns.length;
 
   const oldParams = defNode.params ?? [];
   const oldIndexByParamId = new Map<string, number>();
@@ -559,10 +605,22 @@ export function updateDefineSignature(
       });
 
       if (cmd.commandId === 'return') {
-        nextArgs = Array.from(
-          { length: normalizedReturnCount },
-          (_, i) => nextArgs[i] ?? null,
-        );
+        const oldReturns = defNode.returns ?? [];
+        const oldIdxByRetId = new Map<string, number>();
+        oldReturns.forEach((r, idx) => oldIdxByRetId.set(r.id, idx));
+        nextArgs = nextReturns.map((r, i) => {
+          const oldIdx = oldIdxByRetId.get(r.id);
+          const candidate =
+            oldIdx !== undefined
+              ? (nextArgs[oldIdx] ?? null)
+              : oldReturns.length === 0
+                ? (nextArgs[i] ?? null)
+                : null;
+          if (candidate && (r.varType ?? 'scalar') !== 'scalar' && candidate[0] !== 'Variable') {
+            return null;
+          }
+          return candidate;
+        });
       }
 
       return {
@@ -579,6 +637,7 @@ export function updateDefineSignature(
         ...cmd,
         params: nextParams,
         localVars: nextLocalVars,
+        returns: nextReturns,
         returnCount: normalizedReturnCount,
         slots: { body: syncedBody },
       };
@@ -590,10 +649,17 @@ export function updateDefineSignature(
         return oldIdx !== undefined ? (cmd.arguments[oldIdx] ?? null) : null;
       });
       const oldTargets = cmd.returnTargets ?? [];
-      const syncedTargets = Array.from(
-        { length: normalizedReturnCount },
-        (_, i) => oldTargets[i] ?? null,
-      );
+      const oldReturns = defNode.returns ?? [];
+      const oldIdxByRetId = new Map<string, number>();
+      oldReturns.forEach((r, idx) => oldIdxByRetId.set(r.id, idx));
+      const syncedTargets = nextReturns.map((r, i) => {
+        const oldIdx = oldIdxByRetId.get(r.id);
+        return oldIdx !== undefined
+          ? (oldTargets[oldIdx] ?? null)
+          : oldReturns.length === 0
+            ? (oldTargets[i] ?? null)
+            : null;
+      });
       return {
         ...cmd,
         arguments: syncedArgs,
@@ -611,15 +677,100 @@ export function updateDefineSignature(
  * コピーしたコマンドノード群を貼り付け先スコープ向けにディープクローンし、
  * 新規10文字IDの発行と、貼り付け先で無効なローカル変数参照の未設定化（null）を行います。
  */
+/**
+ * コンテナコマンド（イベント・制御・forEach等）のローカル変数リストを更新し、
+ * 削除されたローカル変数への参照を子孫ノードから未設定（null）へ戻します。
+ */
+export function updateContainerLocalVars(
+  project: Project,
+  nodeId: string,
+  nextLocalVars: readonly ParamDef[],
+  nextBuiltinLocalNames?: Readonly<Record<string, string>>,
+): Project {
+  const target = findNodeById(project.commands, nodeId);
+  if (!target) return project;
+
+  const oldLocalIds = new Set((target.localVars ?? []).map((lv) => lv.id));
+  const validLocalIds = new Set(nextLocalVars.map((lv) => lv.id));
+
+  const clearRemovedRefs = (nodes: readonly CommandNode[]): readonly CommandNode[] =>
+    mapAllNodes(nodes, (cmd) => {
+      let changed = false;
+      const nextArgs = cmd.arguments.map((arg) => {
+        if (
+          arg &&
+          arg[0] === 'Variable' &&
+          oldLocalIds.has(arg[1]) &&
+          !validLocalIds.has(arg[1])
+        ) {
+          changed = true;
+          return null;
+        }
+        return arg;
+      });
+      const nextReturnTargets = cmd.returnTargets?.map((rt) => {
+        if (
+          rt &&
+          rt[0] === 'Variable' &&
+          oldLocalIds.has(rt[1]) &&
+          !validLocalIds.has(rt[1])
+        ) {
+          changed = true;
+          return null;
+        }
+        return rt;
+      });
+      if (!changed) return cmd;
+      return {
+        ...cmd,
+        arguments: nextArgs,
+        ...(nextReturnTargets !== undefined ? { returnTargets: nextReturnTargets } : {}),
+      };
+    });
+
+  const nextCommands = mapAllNodes(project.commands, (cmd) => {
+    if (cmd.id !== nodeId) return cmd;
+    const nextSlots: CommandSlots = {
+      ...(cmd.slots.body !== undefined
+        ? { body: clearRemovedRefs(cmd.slots.body) }
+        : {}),
+      ...(cmd.slots.elseBody !== undefined
+        ? { elseBody: clearRemovedRefs(cmd.slots.elseBody) }
+        : {}),
+    };
+    const cleanedNames: Record<string, string> = {};
+    if (nextBuiltinLocalNames) {
+      for (const [k, v] of Object.entries(nextBuiltinLocalNames)) {
+        const trimmed = v.trim();
+        if (trimmed) cleanedNames[k] = trimmed.slice(0, 50);
+      }
+    }
+    const { builtinLocalNames: _oldNames, ...restCmd } = cmd;
+    return {
+      ...restCmd,
+      localVars: nextLocalVars,
+      ...(Object.keys(cleanedNames).length > 0
+        ? { builtinLocalNames: cleanedNames }
+        : {}),
+      slots: nextSlots,
+    };
+  });
+
+  return { ...project, commands: nextCommands };
+}
+
 export function cloneCommandsForPaste(
   sourceNodes: readonly CommandNode[],
   targetAncestors: readonly CommandNode[],
   project: Project,
 ): readonly CommandNode[] {
   const availableVars = getAvailableVariables(project, targetAncestors);
-  const validVarIds = new Set(availableVars.map((v) => v.id));
+  const baseValidVarIds = new Set(availableVars.map((v) => v.id));
 
-  const cloneRecursive = (node: CommandNode): CommandNode => {
+  const cloneRecursive = (
+    node: CommandNode,
+    validVarIds: ReadonlySet<string>,
+  ): CommandNode => {
     const nextArgs = node.arguments.map((arg) => {
       if (arg && arg[0] === 'Variable' && !validVarIds.has(arg[1])) {
         return null;
@@ -631,12 +782,23 @@ export function cloneCommandsForPaste(
       rt && !validVarIds.has(rt[1]) ? null : rt,
     );
 
+    const childValidIds = new Set(validVarIds);
+    if (CommandRegistry.isBuiltinId(node.commandId)) {
+      const spec = CommandRegistry.getSpec(node.commandId);
+      for (const lv of spec?.localVars ?? []) {
+        childValidIds.add(lv.id);
+      }
+    }
+    for (const lv of node.localVars ?? []) {
+      childValidIds.add(lv.id);
+    }
+
     const nextSlots: CommandSlots = {
       ...(node.slots.body !== undefined
-        ? { body: node.slots.body.map(cloneRecursive) }
+        ? { body: node.slots.body.map((c) => cloneRecursive(c, childValidIds)) }
         : {}),
       ...(node.slots.elseBody !== undefined
-        ? { elseBody: node.slots.elseBody.map(cloneRecursive) }
+        ? { elseBody: node.slots.elseBody.map((c) => cloneRecursive(c, childValidIds)) }
         : {}),
     };
 
@@ -649,5 +811,5 @@ export function cloneCommandsForPaste(
     };
   };
 
-  return sourceNodes.map(cloneRecursive);
+  return sourceNodes.map((n) => cloneRecursive(n, baseValidVarIds));
 }

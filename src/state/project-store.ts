@@ -3,12 +3,14 @@ import {
   createCopiedVariable,
   collectAncestorIds,
   deleteCommand,
+  deleteCustomSprite,
   deleteVariable,
   findNodeById,
   findNodeLocation,
   insertCommands,
   moveCommand,
   resolveNextSelectionAfterDelete,
+  updateContainerLocalVars,
   updateDefineSignature,
 } from '../domain/tree-ops.js';
 import type {
@@ -58,6 +60,7 @@ export function createEmptyProject(): Project {
   return {
     version: 1,
     variables: [],
+    sprites: [],
     commands: [],
   };
 }
@@ -221,12 +224,28 @@ export class ProjectStore {
     this.dispatch((prev) => deleteVariable(prev, variableId));
   }
 
+  /** オリジナル画像を削除し、全参照を自動リセットします */
+  deleteCustomSpriteById(spriteId: string): void {
+    this.dispatch((prev) => deleteCustomSprite(prev, spriteId));
+  }
+
+  /** コンテナコマンドのローカル変数リストを更新します */
+  updateContainerLocalVars(
+    nodeId: string,
+    nextLocalVars: readonly ParamDef[],
+    nextBuiltinLocalNames?: Readonly<Record<string, string>>,
+  ): void {
+    this.dispatch((prev) =>
+      updateContainerLocalVars(prev, nodeId, nextLocalVars, nextBuiltinLocalNames),
+    );
+  }
+
   /** オリジナル定義の仮引数・ローカル変数・戻り値個数を更新し、全呼び出し側を自動同期します */
   updateDefine(
     defineId: string,
     nextParams: readonly ParamDef[],
     nextLocalVars: readonly ParamDef[],
-    nextReturnCount: number,
+    nextReturns: readonly ParamDef[],
   ): void {
     this.dispatch((prev) =>
       updateDefineSignature(
@@ -234,7 +253,7 @@ export class ProjectStore {
         defineId,
         nextParams,
         nextLocalVars,
-        nextReturnCount,
+        nextReturns,
       ),
     );
   }

@@ -2,34 +2,39 @@ import type {
   ArgValue,
   CommandNode,
   ComparisonSymbol,
+  GamepadButton,
   OperatorSymbol,
+  ParamDef,
   Project,
-} from "../domain/types.js";
-import { CommandRegistry } from "../master/commands/index.js";
-import type { BoardState } from "./board-state.js";
+  SortOrder,
+} from '../domain/types.js';
+import { CommandRegistry } from '../master/commands/index.js';
+import type { BoardState } from './board-state.js';
 import {
+  cloneRuntimeValue,
   ExecutionAbortedError,
   ExecutionRuntimeError,
   type RuntimeContext,
-} from "./runtime-context.js";
+  type RuntimeValue,
+} from './runtime-context.js';
 
 class ContinueSignal {
-  readonly kind = "continue" as const;
+  readonly kind = 'continue' as const;
 }
 
 class BreakSignal {
-  readonly kind = "break" as const;
+  readonly kind = 'break' as const;
 }
 
 class EndEventSignal {
-  readonly kind = "end" as const;
+  readonly kind = 'end' as const;
 }
 
 class ReturnSignal {
-  readonly kind = "return" as const;
-  readonly values: readonly number[];
+  readonly kind = 'return' as const;
+  readonly values: readonly RuntimeValue[];
 
-  constructor(values: readonly number[]) {
+  constructor(values: readonly RuntimeValue[]) {
     this.values = values;
   }
 }
@@ -42,6 +47,7 @@ export interface InterpreterCallbacks {
   readonly board: BoardState;
   readonly isPaused: () => boolean;
   readonly onBoardUpdated: () => void;
+  readonly isButtonPressed?: (button: GamepadButton) => boolean;
 }
 
 /**
@@ -57,6 +63,7 @@ export class CommandInterpreter {
   private readonly board: BoardState;
   private readonly isPaused: () => boolean;
   private readonly onBoardUpdated: () => void;
+  private readonly isButtonPressed: (button: GamepadButton) => boolean;
   private readonly defineMap: ReadonlyMap<string, CommandNode>;
   private boardDirty = false;
 
@@ -64,10 +71,11 @@ export class CommandInterpreter {
     this.board = callbacks.board;
     this.isPaused = callbacks.isPaused;
     this.onBoardUpdated = callbacks.onBoardUpdated;
+    this.isButtonPressed = callbacks.isButtonPressed ?? (() => false);
 
     const map = new Map<string, CommandNode>();
     for (const cmd of callbacks.project.commands) {
-      if (cmd.commandId === "define") {
+      if (cmd.commandId === 'define') {
         map.set(cmd.id, cmd);
       }
     }
@@ -87,6 +95,49 @@ export class CommandInterpreter {
    * イベント（開始／タップ／ゲームパッド／画面更新）を1回実行します。
    * `end` コマンド（EndEventSignal）を受信した場合はそのイベント全体を正常終了します。
    */
+  private buildLocalInitMap(
+    localDefs: readonly ParamDef[] | undefined,
+    extraLocals?: ReadonlyMap<string, RuntimeValue>,
+  ): Map<string, RuntimeValue> {
+    const map = new Map<string, RuntimeValue>(extraLocals);
+    for (const lv of localDefs ?? []) {
+      map.set(
+        lv.id,
+        lv.varType === 'array1d' || lv.varType === 'array2d' ? [] : 0,
+      );
+    }
+    return map;
+  }
+
+  private executeScopedBlock(
+    ownerNode: CommandNode,
+    nodes: readonly CommandNode[],
+    ctx: RuntimeContext,
+    signal: AbortSignal,
+    extraLocals?: ReadonlyMap<string, RuntimeValue>,
+  ): void | Promise<void> {
+    const hasCustomLocals = (ownerNode.localVars?.length ?? 0) > 0;
+    const hasExtra = extraLocals !== undefined && extraLocals.size > 0;
+    if (!hasCustomLocals && !hasExtra) {
+      return this.executeBlock(nodes, ctx, signal);
+    }
+
+    const locals = this.buildLocalInitMap(ownerNode.localVars, extraLocals);
+    ctx.pushScope(locals, ownerNode.id);
+    try {
+      const res = this.executeBlock(nodes, ctx, signal);
+      if (res) {
+        return res.finally(() => {
+          ctx.popScope();
+        });
+      }
+      ctx.popScope();
+    } catch (err) {
+      ctx.popScope();
+      throw err;
+    }
+  }
+
   async executeEvent(
     eventNode: CommandNode,
     ctx: RuntimeContext,
@@ -94,7 +145,7 @@ export class CommandInterpreter {
   ): Promise<void> {
     try {
       const body = eventNode.slots.body ?? [];
-      await this.executeBlock(body, ctx, signal);
+      await this.executeScopedBlock(eventNode, body, ctx, signal);
     } catch (err) {
       if (err instanceof EndEventSignal) {
         return;
@@ -180,30 +231,40 @@ export class CommandInterpreter {
       const defNode = defId ? this.defineMap.get(defId) : undefined;
       if (!defNode) {
         throw new ExecutionRuntimeError(
-          "呼び出し先のオリジナル定義が見つかりません。",
+          '呼び出し先のオリジナル定義が見つかりません。',
           node.id,
         );
       }
 
-      // 実引数を呼び出し元スコープで数値評価して値渡し＋ローカル変数を0で初期化
-      const locals = new Map<string, number>();
+      // 実引数を呼び出し元スコープで評価して値渡し＋ローカル変数を初期化
+      const locals = new Map<string, RuntimeValue>();
       const paramDefs = defNode.params ?? [];
       for (let i = 0; i < paramDefs.length; i++) {
         const pDef = paramDefs[i];
         if (!pDef) continue;
-        const val = this.evaluateNumberArg(
-          node.arguments[i] ?? null,
-          ctx,
-          node.id,
-        );
-        locals.set(pDef.id, val);
+        const vt = pDef.varType ?? 'scalar';
+        if (vt === 'array1d') {
+          const argVarId = this.requireVarIdArg(node.arguments[i] ?? null, node.id);
+          const arr = ctx.resolveArray1D(argVarId, node.id);
+          locals.set(pDef.id, cloneRuntimeValue(arr));
+        } else if (vt === 'array2d') {
+          const argVarId = this.requireVarIdArg(node.arguments[i] ?? null, node.id);
+          const arr = ctx.resolveArray2D(argVarId, node.id);
+          locals.set(pDef.id, cloneRuntimeValue(arr));
+        } else {
+          const val = this.evaluateNumberArg(node.arguments[i] ?? null, ctx, node.id);
+          locals.set(pDef.id, val);
+        }
       }
       for (const lv of defNode.localVars ?? []) {
-        locals.set(lv.id, 0);
+        locals.set(
+          lv.id,
+          lv.varType === 'array1d' || lv.varType === 'array2d' ? [] : 0,
+        );
       }
 
       ctx.pushScope(locals, node.id);
-      let returnVals: readonly number[] = [];
+      let returnVals: readonly RuntimeValue[] = [];
       let syncCompleted = false;
       try {
         const res = this.executeBlock(defNode.slots.body ?? [], ctx, signal);
@@ -230,180 +291,149 @@ export class CommandInterpreter {
     // 2. 組み込みコマンドのディスパッチ
     switch (node.commandId) {
       // --- スプライト操作 ---
-      case "show": {
-        const spriteId = this.requireSpriteArg(
-          node.arguments[0] ?? null,
-          node.id,
-        );
-        const x = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[2] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'show': {
+        const spriteId = this.requireSpriteArg(node.arguments[0] ?? null, node.id);
+        const x = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
         this.board.show(x, y, spriteId);
         this.boardDirty = true;
         return;
       }
-      case "delete": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'delete': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
         this.board.deleteAt(x, y);
         this.boardDirty = true;
         return;
       }
-      case "clear": {
+      case 'clear': {
         this.board.clear();
         this.boardDirty = true;
         return;
       }
-      case "rotate": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
-        const angle = this.evaluateNumberArg(
-          node.arguments[2] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'clear_rect': {
+        const x1 = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y1 = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const x2 = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const y2 = this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id);
+        this.board.clearRect(x1, y1, x2, y2);
+        this.boardDirty = true;
+        return;
+      }
+      case 'rotate': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const angle = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
         this.board.rotateAt(x, y, angle);
         this.boardDirty = true;
         return;
       }
-      case "flip_x": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'flip_x': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
         this.board.flipXAt(x, y);
         this.boardDirty = true;
         return;
       }
-      case "flip_y": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'flip_y': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
         this.board.flipYAt(x, y);
         this.boardDirty = true;
         return;
       }
-      case "scale": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
-        const ratio = this.evaluateNumberArg(
-          node.arguments[2] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'scale': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const ratio = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
         this.board.scaleAt(x, y, ratio);
         this.boardDirty = true;
         return;
       }
-      case "invert": {
-        const x = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
-        const y = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'invert': {
+        const x = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
+        const y = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
         this.board.invertAt(x, y);
         this.boardDirty = true;
         return;
       }
-
-      // --- 計算 ---
-      case "assignment": {
-        const targetId = this.requireVarIdArg(
-          node.arguments[0] ?? null,
-          node.id,
+      case 'show_number': {
+        const onesX = Math.floor(
+          this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id),
         );
-        const val = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
+        const y = Math.floor(
+          this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id),
         );
-        ctx.assignVar(targetId, val);
+        const rawVal = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const rawInt = Math.trunc(rawVal);
+        const intVal = rawInt === 0 ? 0 : rawInt;
+        const padWidth = Math.max(
+          0,
+          Math.floor(this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id)),
+        );
+        const absStr = String(Math.abs(intVal));
+        const padded = padWidth > 0 ? absStr.padStart(padWidth, '0') : absStr;
+        const text = intVal < 0 ? `-${padded}` : padded;
+        if (y >= 0 && y < 16) {
+          for (let i = 0; i < text.length; i++) {
+            const cx = onesX - (text.length - 1 - i);
+            if (cx < 0 || cx >= 16) continue;
+            const ch = text[i];
+            if (!ch) continue;
+            const spriteId = ch === '-' ? 'minus' : `number_${ch}`;
+            this.board.show(cx, y, spriteId);
+          }
+          this.boardDirty = true;
+        }
         return;
       }
-      case "operation": {
-        const targetId = this.requireVarIdArg(
-          node.arguments[0] ?? null,
-          node.id,
+      case 'show_text': {
+        const startX = Math.floor(
+          this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id),
         );
-        const left = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
+        const y = Math.floor(
+          this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id),
         );
+        const rawText = this.requireStringArg(node.arguments[2] ?? null, node.id).toUpperCase();
+        if (y >= 0 && y < 16) {
+          for (let i = 0; i < rawText.length; i++) {
+            const cx = startX + i;
+            if (cx < 0 || cx >= 16) continue;
+            const ch = rawText[i];
+            if (ch && ch >= 'A' && ch <= 'Z') {
+              this.board.show(cx, y, `alphabet_${ch}`);
+            }
+          }
+          this.boardDirty = true;
+        }
+        return;
+      }
+
+      // --- 計算 ---
+      case 'assignment': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const srcArg = node.arguments[1] ?? null;
+        if (srcArg && srcArg[0] === 'Variable') {
+          ctx.assignVar(targetId, ctx.resolveValue(srcArg[1]));
+        } else {
+          const val = this.evaluateNumberArg(srcArg, ctx, node.id);
+          ctx.assignVar(targetId, val);
+        }
+        return;
+      }
+      case 'operation': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const left = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
         const op = this.requireOperatorArg(node.arguments[2] ?? null, node.id);
-        const right = this.evaluateNumberArg(
-          node.arguments[3] ?? null,
-          ctx,
-          node.id,
-        );
+        const right = this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id);
         const computed = this.computeArithmetic(left, op, right);
         ctx.assignVar(targetId, computed);
         return;
       }
-      case "random": {
-        const targetId = this.requireVarIdArg(
-          node.arguments[0] ?? null,
-          node.id,
-        );
-        const rawMin = this.evaluateNumberArg(
-          node.arguments[1] ?? null,
-          ctx,
-          node.id,
-        );
-        const rawMax = this.evaluateNumberArg(
-          node.arguments[2] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'random': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const rawMin = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const rawMax = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
         const minInt = Math.ceil(rawMin);
         const maxInt = Math.floor(rawMax);
         const result =
@@ -413,103 +443,521 @@ export class CommandInterpreter {
         ctx.assignVar(targetId, result);
         return;
       }
-
-      // --- 制御 ---
-      case "if": {
-        const cond = this.evaluateCondition(node, ctx);
-        if (cond) {
-          return this.executeBlock(node.slots.body ?? [], ctx, signal);
+      case 'floor': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.floor(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+      case 'ceil': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.ceil(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+      case 'round': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.round(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+      case 'trunc': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.trunc(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+      case 'abs': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.abs(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+      case 'sqrt': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        if (val < 0) {
+          throw new ExecutionRuntimeError('負の数の平方根は計算できません。', node.id);
         }
-        if (node.slots.elseBody) {
-          return this.executeBlock(node.slots.elseBody, ctx, signal);
+        const res = Math.sqrt(val);
+        ctx.assignVar(targetId, Number.isFinite(res) ? res : 0);
+        return;
+      }
+      case 'min': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const v1 = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const v2 = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        ctx.assignVar(targetId, Math.min(v1, v2));
+        return;
+      }
+      case 'max': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const v1 = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const v2 = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        ctx.assignVar(targetId, Math.max(v1, v2));
+        return;
+      }
+      case 'clamp': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const a = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const b = this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id);
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        ctx.assignVar(targetId, Math.min(hi, Math.max(lo, val)));
+        return;
+      }
+      case 'sign': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const res = Math.sign(val);
+        ctx.assignVar(targetId, res === 0 ? 0 : res);
+        return;
+      }
+
+      // --- 配列 ---
+      case 'array_init_1d': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const len = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        if (len < 0 || len > 10000) {
+          throw new ExecutionRuntimeError('配列の要素数は 0〜10000 の範囲で指定してください。', node.id);
+        }
+        ctx.assignVar(targetId, new Array<number>(len).fill(0));
+        return;
+      }
+      case 'array_init_2d': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const rows = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const cols = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        if (rows < 0 || cols < 0 || rows > 1000 || cols > 1000 || rows * cols > 10000) {
+          throw new ExecutionRuntimeError('2次元配列のサイズが範囲外です（最大合計10000要素）。', node.id);
+        }
+        const grid = Array.from({ length: rows }, () => new Array<number>(cols).fill(0));
+        ctx.assignVar(targetId, grid);
+        return;
+      }
+      case 'array_get_1d': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        const idx = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        if (idx < 0 || idx >= arr.length) {
+          throw new ExecutionRuntimeError(`配列の添字が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
+        }
+        ctx.assignVar(targetId, arr[idx] ?? 0);
+        return;
+      }
+      case 'array_get_2d': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray2D(arrId, node.id);
+        const r = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        const c = Math.trunc(this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id));
+        const row = arr[r];
+        if (r < 0 || r >= arr.length || !row || c < 0 || c >= row.length) {
+          throw new ExecutionRuntimeError(`2次元配列の添字が範囲外です（[${r}][${c}]）。`, node.id);
+        }
+        ctx.assignVar(targetId, row[c] ?? 0);
+        return;
+      }
+      case 'array_set_1d': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        const idx = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const val = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        if (idx < 0 || idx >= arr.length) {
+          throw new ExecutionRuntimeError(`配列の添字が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
+        }
+        arr[idx] = val;
+        return;
+      }
+      case 'array_set_2d': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray2D(arrId, node.id);
+        const r = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const c = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        const val = this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id);
+        const row = arr[r];
+        if (r < 0 || r >= arr.length || !row || c < 0 || c >= row.length) {
+          throw new ExecutionRuntimeError(`2次元配列の添字が範囲外です（[${r}][${c}]）。`, node.id);
+        }
+        row[c] = val;
+        return;
+      }
+      case 'array_get_row': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray2D(arrId, node.id);
+        const r = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        const row = arr[r];
+        if (r < 0 || r >= arr.length || !row) {
+          throw new ExecutionRuntimeError(`2次元配列の行が範囲外です（${r} / 行数 ${arr.length}）。`, node.id);
+        }
+        ctx.assignVar(targetId, [...row]);
+        return;
+      }
+      case 'array_set_row': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray2D(arrId, node.id);
+        const r = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const srcId = this.requireVarIdArg(node.arguments[2] ?? null, node.id);
+        const srcRow = ctx.resolveArray1D(srcId, node.id);
+        if (r < 0 || r >= arr.length) {
+          throw new ExecutionRuntimeError(`2次元配列の行が範囲外です（${r} / 行数 ${arr.length}）。`, node.id);
+        }
+        arr[r] = [...srcRow];
+        return;
+      }
+      case 'array_len': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const val = ctx.resolveValue(arrId);
+        if (!Array.isArray(val)) {
+          throw new ExecutionRuntimeError('配列ではない変数が指定されました。', node.id);
+        }
+        ctx.assignVar(targetId, val.length);
+        return;
+      }
+      case 'array_find_1d': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const needle = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[2] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        ctx.assignVar(targetId, arr.indexOf(needle));
+        return;
+      }
+      case 'array_find_2d': {
+        const rowOutId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const colOutId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const needle = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[3] ?? null, node.id);
+        const arr = ctx.resolveArray2D(arrId, node.id);
+        let foundR = -1;
+        let foundC = -1;
+        for (let r = 0; r < arr.length; r++) {
+          const row = arr[r];
+          if (!row) continue;
+          const c = row.indexOf(needle);
+          if (c >= 0) {
+            foundR = r;
+            foundC = c;
+            break;
+          }
+        }
+        ctx.assignVar(rowOutId, foundR);
+        ctx.assignVar(colOutId, foundC);
+        return;
+      }
+      case 'array_includes': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const needle = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[2] ?? null, node.id);
+        const val = ctx.resolveValue(arrId);
+        if (!Array.isArray(val)) {
+          throw new ExecutionRuntimeError('配列ではない変数が指定されました。', node.id);
+        }
+        let found = false;
+        if (val.length > 0 && Array.isArray(val[0])) {
+          for (const row of val as number[][]) {
+            if (row.includes(needle)) {
+              found = true;
+              break;
+            }
+          }
+        } else {
+          found = (val as number[]).includes(needle);
+        }
+        ctx.assignVar(targetId, found ? 1 : 0);
+        return;
+      }
+      case 'array_slice': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const start = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const end = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
+        const arrId = this.requireVarIdArg(node.arguments[3] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        ctx.assignVar(targetId, arr.slice(start, end));
+        return;
+      }
+      case 'array_push': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (arr.length >= 10000) {
+          throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
+        }
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        arr.push(val);
+        return;
+      }
+      case 'array_pop': {
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (arr.length === 0) {
+          throw new ExecutionRuntimeError('空の配列から要素を取り出すことはできません。', node.id);
+        }
+        const popped = arr.pop() ?? 0;
+        if (node.arguments[0]) {
+          const targetId = this.requireVarIdArg(node.arguments[0], node.id);
+          ctx.assignVar(targetId, popped);
         }
         return;
       }
-      case "loop": {
+      case 'array_unshift': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (arr.length >= 10000) {
+          throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
+        }
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        arr.unshift(val);
+        return;
+      }
+      case 'array_shift': {
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (arr.length === 0) {
+          throw new ExecutionRuntimeError('空の配列から要素を取り出すことはできません。', node.id);
+        }
+        const shifted = arr.shift() ?? 0;
+        if (node.arguments[0]) {
+          const targetId = this.requireVarIdArg(node.arguments[0], node.id);
+          ctx.assignVar(targetId, shifted);
+        }
+        return;
+      }
+      case 'array_sort': {
+        const order = this.requireSortOrderArg(node.arguments[0] ?? null, node.id);
+        const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (order === 'asc') {
+          arr.sort((a, b) => a - b);
+        } else {
+          arr.sort((a, b) => b - a);
+        }
+        return;
+      }
+      case 'array_unique': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        ctx.assignVar(arrId, [...new Set(arr)]);
+        return;
+      }
+      case 'array_reverse': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        arr.reverse();
+        return;
+      }
+      case 'array_remove_at': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        const idx = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        if (idx < 0 || idx >= arr.length) {
+          throw new ExecutionRuntimeError(`配列の添字が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
+        }
+        arr.splice(idx, 1);
+        return;
+      }
+      case 'array_insert_at': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const arr = ctx.resolveArray1D(arrId, node.id);
+        if (arr.length >= 10000) {
+          throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
+        }
+        const idx = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
+        const val = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        if (idx < 0 || idx > arr.length) {
+          throw new ExecutionRuntimeError(`配列の挿入位置が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
+        }
+        arr.splice(idx, 0, val);
+        return;
+      }
+      case 'array_fill': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const raw = ctx.resolveValue(arrId);
+        if (!Array.isArray(raw)) {
+          throw new ExecutionRuntimeError('配列ではない変数が指定されました。', node.id);
+        }
+        if (raw.length > 0 && Array.isArray(raw[0])) {
+          for (const row of raw as number[][]) {
+            row.fill(val);
+          }
+        } else {
+          (raw as number[]).fill(val);
+        }
+        return;
+      }
+      case 'for_each': {
+        const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const snapshot = [...ctx.resolveArray1D(arrId, node.id)];
+        if (snapshot.length === 0) return;
         const body = node.slots.body ?? [];
-        while (this.evaluateCondition(node, ctx)) {
-          if (signal.aborted) throw new ExecutionAbortedError();
-          ctx.incrementStep(node.id);
-          try {
-            const res = this.executeBlock(body, ctx, signal);
-            if (res) {
-              return this.continueLoopAsync(res, node, ctx, signal);
+        const initLocals = this.buildLocalInitMap(node.localVars);
+        ctx.pushScope(initLocals, node.id);
+        let handedOff = false;
+        try {
+          for (let i = 0; i < snapshot.length; i++) {
+            if (signal.aborted) throw new ExecutionAbortedError();
+            ctx.incrementStep(node.id);
+            const itemVal = snapshot[i] ?? 0;
+            ctx.setTopScopeLocal(`${node.id}::item`, itemVal);
+            ctx.setTopScopeLocal(`${node.id}::index`, i);
+            ctx.setTopScopeLocal('item', itemVal);
+            ctx.setTopScopeLocal('index', i);
+            try {
+              const res = this.executeBlock(body, ctx, signal);
+              if (res) {
+                handedOff = true;
+                return this.continueForEachAsync(res, i + 1, snapshot, node, ctx, signal);
+              }
+            } catch (err) {
+              if (err instanceof ContinueSignal) {
+                continue;
+              }
+              if (err instanceof BreakSignal) {
+                break;
+              }
+              throw err;
             }
-          } catch (err) {
-            if (err instanceof ContinueSignal) {
-              continue;
-            }
-            if (err instanceof BreakSignal) {
-              break;
-            }
-            throw err;
+          }
+        } finally {
+          if (!handedOff) {
+            ctx.popScope();
           }
         }
         return;
       }
-      case "repeat": {
+
+      // --- 制御 ---
+      case 'if': {
+        const cond = this.evaluateCondition(node, ctx);
+        if (cond) {
+          return this.executeScopedBlock(node, node.slots.body ?? [], ctx, signal);
+        }
+        if (node.slots.elseBody) {
+          return this.executeScopedBlock(node, node.slots.elseBody, ctx, signal);
+        }
+        return;
+      }
+      case 'if_button': {
+        const button = this.requireGamepadArg(node.arguments[0] ?? null, node.id);
+        if (this.isButtonPressed(button)) {
+          return this.executeScopedBlock(node, node.slots.body ?? [], ctx, signal);
+        }
+        if (node.slots.elseBody) {
+          return this.executeScopedBlock(node, node.slots.elseBody, ctx, signal);
+        }
+        return;
+      }
+      case 'loop': {
+        const body = node.slots.body ?? [];
+        const hasLocals = (node.localVars?.length ?? 0) > 0;
+        const scopePushed = hasLocals;
+        let handedOff = false;
+        if (scopePushed) {
+          ctx.pushScope(this.buildLocalInitMap(node.localVars), node.id);
+        }
+        try {
+          while (this.evaluateCondition(node, ctx)) {
+            if (signal.aborted) throw new ExecutionAbortedError();
+            ctx.incrementStep(node.id);
+            try {
+              const res = this.executeBlock(body, ctx, signal);
+              if (res) {
+                handedOff = true;
+                return this.continueLoopAsync(res, node, ctx, signal, scopePushed);
+              }
+            } catch (err) {
+              if (err instanceof ContinueSignal) {
+                continue;
+              }
+              if (err instanceof BreakSignal) {
+                break;
+              }
+              throw err;
+            }
+          }
+        } finally {
+          if (scopePushed && !handedOff) {
+            ctx.popScope();
+          }
+        }
+        return;
+      }
+      case 'repeat': {
         const count = Math.floor(
           this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id),
         );
+        if (count <= 0) return;
         const body = node.slots.body ?? [];
-        for (let i = 0; i < count; i++) {
-          if (signal.aborted) throw new ExecutionAbortedError();
-          ctx.incrementStep(node.id);
-          try {
-            const res = this.executeBlock(body, ctx, signal);
-            if (res) {
-              return this.continueRepeatAsync(
-                res,
-                i + 1,
-                count,
-                node,
-                ctx,
-                signal,
-              );
+        const initLocals = this.buildLocalInitMap(node.localVars);
+        ctx.pushScope(initLocals, node.id);
+        let handedOff = false;
+        try {
+          for (let i = 0; i < count; i++) {
+            if (signal.aborted) throw new ExecutionAbortedError();
+            ctx.incrementStep(node.id);
+            ctx.setTopScopeLocal(`${node.id}::index`, i);
+            ctx.setTopScopeLocal('index', i);
+            try {
+              const res = this.executeBlock(body, ctx, signal);
+              if (res) {
+                handedOff = true;
+                return this.continueRepeatAsync(res, i + 1, count, node, ctx, signal);
+              }
+            } catch (err) {
+              if (err instanceof ContinueSignal) {
+                continue;
+              }
+              if (err instanceof BreakSignal) {
+                break;
+              }
+              throw err;
             }
-          } catch (err) {
-            if (err instanceof ContinueSignal) {
-              continue;
-            }
-            if (err instanceof BreakSignal) {
-              break;
-            }
-            throw err;
+          }
+        } finally {
+          if (!handedOff) {
+            ctx.popScope();
           }
         }
         return;
       }
-      case "continue":
+      case 'continue':
         throw new ContinueSignal();
-      case "break":
+      case 'break':
         throw new BreakSignal();
-      case "end":
+      case 'end':
         throw new EndEventSignal();
-      case "wait": {
-        const sec = this.evaluateNumberArg(
-          node.arguments[0] ?? null,
-          ctx,
-          node.id,
-        );
+      case 'wait': {
+        const sec = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
         if (sec > 0) {
           this.flushBoard();
           return this.sleepInterruptible(sec, signal);
         }
         return;
       }
-      case "return": {
-        const values = node.arguments.map((arg) =>
-          this.evaluateNumberArg(arg ?? null, ctx, node.id),
-        );
+      case 'return': {
+        const values: RuntimeValue[] = node.arguments.map((arg) => {
+          if (arg && arg[0] === 'Variable') {
+            return ctx.resolveValue(arg[1]);
+          }
+          return this.evaluateNumberArg(arg ?? null, ctx, node.id);
+        });
         throw new ReturnSignal(values);
       }
 
       // イベントや定義ノード単体が誤って呼ばれた場合は何もしない
-      case "start":
-      case "tap":
-      case "gamepad":
-      case "update":
-      case "define":
+      case 'start':
+      case 'tap':
+      case 'gamepad':
+      case 'update':
+      case 'define':
         return;
     }
   }
@@ -520,7 +968,7 @@ export class CommandInterpreter {
     defNode: CommandNode,
     ctx: RuntimeContext,
   ): Promise<void> {
-    let returnVals: readonly number[] = [];
+    let returnVals: readonly RuntimeValue[] = [];
     try {
       await bodyPromise;
     } catch (err) {
@@ -538,14 +986,19 @@ export class CommandInterpreter {
   private assignReturnTargets(
     node: CommandNode,
     defNode: CommandNode,
-    returnVals: readonly number[],
+    returnVals: readonly RuntimeValue[],
     ctx: RuntimeContext,
   ): void {
-    const returnCount = Math.max(0, Math.floor(defNode.returnCount ?? 0));
+    const returns = defNode.returns;
+    const returnCount = returns
+      ? returns.length
+      : Math.max(0, Math.floor(defNode.returnCount ?? 0));
     for (let i = 0; i < returnCount; i++) {
       const target = node.returnTargets?.[i];
       if (target) {
-        ctx.assignVar(target[1], returnVals[i] ?? 0);
+        const expectedType = returns?.[i]?.varType ?? 'scalar';
+        const fallback: RuntimeValue = expectedType === 'scalar' ? 0 : [];
+        ctx.assignVar(target[1], returnVals[i] ?? fallback);
       }
     }
   }
@@ -555,32 +1008,39 @@ export class CommandInterpreter {
     node: CommandNode,
     ctx: RuntimeContext,
     signal: AbortSignal,
+    scopePushed: boolean,
   ): Promise<void> {
     const body = node.slots.body ?? [];
     try {
-      await firstPromise;
-    } catch (err) {
-      if (err instanceof BreakSignal) {
-        return;
-      }
-      if (!(err instanceof ContinueSignal)) {
-        throw err;
-      }
-    }
-
-    while (this.evaluateCondition(node, ctx)) {
-      if (signal.aborted) throw new ExecutionAbortedError();
-      ctx.incrementStep(node.id);
       try {
-        await this.executeBlock(body, ctx, signal);
+        await firstPromise;
       } catch (err) {
-        if (err instanceof ContinueSignal) {
-          continue;
-        }
         if (err instanceof BreakSignal) {
-          break;
+          return;
         }
-        throw err;
+        if (!(err instanceof ContinueSignal)) {
+          throw err;
+        }
+      }
+
+      while (this.evaluateCondition(node, ctx)) {
+        if (signal.aborted) throw new ExecutionAbortedError();
+        ctx.incrementStep(node.id);
+        try {
+          await this.executeBlock(body, ctx, signal);
+        } catch (err) {
+          if (err instanceof ContinueSignal) {
+            continue;
+          }
+          if (err instanceof BreakSignal) {
+            break;
+          }
+          throw err;
+        }
+      }
+    } finally {
+      if (scopePushed) {
+        ctx.popScope();
       }
     }
   }
@@ -595,30 +1055,82 @@ export class CommandInterpreter {
   ): Promise<void> {
     const body = node.slots.body ?? [];
     try {
-      await firstPromise;
-    } catch (err) {
-      if (err instanceof BreakSignal) {
-        return;
-      }
-      if (!(err instanceof ContinueSignal)) {
-        throw err;
-      }
-    }
-
-    for (let i = startIndex; i < count; i++) {
-      if (signal.aborted) throw new ExecutionAbortedError();
-      ctx.incrementStep(node.id);
       try {
-        await this.executeBlock(body, ctx, signal);
+        await firstPromise;
       } catch (err) {
-        if (err instanceof ContinueSignal) {
-          continue;
-        }
         if (err instanceof BreakSignal) {
-          break;
+          return;
         }
-        throw err;
+        if (!(err instanceof ContinueSignal)) {
+          throw err;
+        }
       }
+
+      for (let i = startIndex; i < count; i++) {
+        if (signal.aborted) throw new ExecutionAbortedError();
+        ctx.incrementStep(node.id);
+        ctx.setTopScopeLocal(`${node.id}::index`, i);
+        ctx.setTopScopeLocal('index', i);
+        try {
+          await this.executeBlock(body, ctx, signal);
+        } catch (err) {
+          if (err instanceof ContinueSignal) {
+            continue;
+          }
+          if (err instanceof BreakSignal) {
+            break;
+          }
+          throw err;
+        }
+      }
+    } finally {
+      ctx.popScope();
+    }
+  }
+
+  private async continueForEachAsync(
+    firstPromise: Promise<void>,
+    startIndex: number,
+    snapshot: readonly number[],
+    node: CommandNode,
+    ctx: RuntimeContext,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const body = node.slots.body ?? [];
+    try {
+      try {
+        await firstPromise;
+      } catch (err) {
+        if (err instanceof BreakSignal) {
+          return;
+        }
+        if (!(err instanceof ContinueSignal)) {
+          throw err;
+        }
+      }
+
+      for (let i = startIndex; i < snapshot.length; i++) {
+        if (signal.aborted) throw new ExecutionAbortedError();
+        ctx.incrementStep(node.id);
+        const itemVal = snapshot[i] ?? 0;
+        ctx.setTopScopeLocal(`${node.id}::item`, itemVal);
+        ctx.setTopScopeLocal(`${node.id}::index`, i);
+        ctx.setTopScopeLocal('item', itemVal);
+        ctx.setTopScopeLocal('index', i);
+        try {
+          await this.executeBlock(body, ctx, signal);
+        } catch (err) {
+          if (err instanceof ContinueSignal) {
+            continue;
+          }
+          if (err instanceof BreakSignal) {
+            break;
+          }
+          throw err;
+        }
+      }
+    } finally {
+      ctx.popScope();
     }
   }
 
@@ -668,7 +1180,7 @@ export class CommandInterpreter {
         return;
       }
       const timerId = setTimeout(() => {
-        signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener('abort', onAbort);
         resolve();
       }, ms);
 
@@ -676,7 +1188,7 @@ export class CommandInterpreter {
         clearTimeout(timerId);
         reject(new ExecutionAbortedError());
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener('abort', onAbort, { once: true });
     });
   }
 
@@ -690,12 +1202,12 @@ export class CommandInterpreter {
     nodeId: string,
   ): number {
     if (!arg) {
-      throw new ExecutionRuntimeError("未設定の数値引数があります。", nodeId);
+      throw new ExecutionRuntimeError('未設定の数値引数があります。', nodeId);
     }
-    if (arg[0] === "Number") {
+    if (arg[0] === 'Number') {
       return arg[1];
     }
-    if (arg[0] === "Variable") {
+    if (arg[0] === 'Variable') {
       return ctx.resolveVar(arg[1]);
     }
     throw new ExecutionRuntimeError(
@@ -705,25 +1217,43 @@ export class CommandInterpreter {
   }
 
   private requireVarIdArg(arg: ArgValue | null, nodeId: string): string {
-    if (!arg || arg[0] !== "Variable") {
-      throw new ExecutionRuntimeError("代入先の変数が未設定です。", nodeId);
+    if (!arg || arg[0] !== 'Variable') {
+      throw new ExecutionRuntimeError('代入先の変数が未設定です。', nodeId);
+    }
+    return arg[1];
+  }
+
+  private requireStringArg(arg: ArgValue | null, nodeId: string): string {
+    if (!arg || arg[0] !== 'String') {
+      throw new ExecutionRuntimeError('文字列引数が未設定です。', nodeId);
+    }
+    return arg[1];
+  }
+
+  private requireSortOrderArg(arg: ArgValue | null, nodeId: string): SortOrder {
+    if (!arg || arg[0] !== 'SortOrder') {
+      throw new ExecutionRuntimeError('並び順が未設定です。', nodeId);
+    }
+    return arg[1];
+  }
+
+  private requireGamepadArg(arg: ArgValue | null, nodeId: string): GamepadButton {
+    if (!arg || arg[0] !== 'Gamepad') {
+      throw new ExecutionRuntimeError('ボタン引数が未設定です。', nodeId);
     }
     return arg[1];
   }
 
   private requireSpriteArg(arg: ArgValue | null, nodeId: string): string {
-    if (!arg || arg[0] !== "Sprite") {
-      throw new ExecutionRuntimeError("表示する画像が未設定です。", nodeId);
+    if (!arg || arg[0] !== 'Sprite') {
+      throw new ExecutionRuntimeError('表示する画像が未設定です。', nodeId);
     }
     return arg[1];
   }
 
-  private requireOperatorArg(
-    arg: ArgValue | null,
-    nodeId: string,
-  ): OperatorSymbol {
-    if (!arg || arg[0] !== "Operator") {
-      throw new ExecutionRuntimeError("演算子が未設定です。", nodeId);
+  private requireOperatorArg(arg: ArgValue | null, nodeId: string): OperatorSymbol {
+    if (!arg || arg[0] !== 'Operator') {
+      throw new ExecutionRuntimeError('演算子が未設定です。', nodeId);
     }
     return arg[1];
   }
@@ -732,8 +1262,8 @@ export class CommandInterpreter {
     arg: ArgValue | null,
     nodeId: string,
   ): ComparisonSymbol {
-    if (!arg || arg[0] !== "Comparison") {
-      throw new ExecutionRuntimeError("比較演算子が未設定です。", nodeId);
+    if (!arg || arg[0] !== 'Comparison') {
+      throw new ExecutionRuntimeError('比較演算子が未設定です。', nodeId);
     }
     return arg[1];
   }
@@ -745,51 +1275,46 @@ export class CommandInterpreter {
   ): number {
     let raw: number;
     switch (op) {
-      case "+":
+      case '+':
         raw = left + right;
         break;
-      case "-":
+      case '-':
         raw = left - right;
         break;
-      case "*":
+      case '*':
         raw = left * right;
         break;
-      case "/":
+      case '/':
         // 仕様: ゼロ除算・無限大・非数はエラーにせず 0 を代入
         raw = right === 0 ? 0 : left / right;
         break;
-      case "%":
+      case '%':
         raw = right === 0 ? 0 : left % right;
+        break;
+      case '^':
+        raw = Math.pow(left, right);
         break;
     }
     return Number.isFinite(raw) ? raw : 0;
   }
 
   private evaluateCondition(node: CommandNode, ctx: RuntimeContext): boolean {
-    const left = this.evaluateNumberArg(
-      node.arguments[0] ?? null,
-      ctx,
-      node.id,
-    );
+    const left = this.evaluateNumberArg(node.arguments[0] ?? null, ctx, node.id);
     const cmp = this.requireComparisonArg(node.arguments[1] ?? null, node.id);
-    const right = this.evaluateNumberArg(
-      node.arguments[2] ?? null,
-      ctx,
-      node.id,
-    );
+    const right = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
 
     switch (cmp) {
-      case "==":
+      case '==':
         return left === right;
-      case "!=":
+      case '!=':
         return left !== right;
-      case ">":
+      case '>':
         return left > right;
-      case "<":
+      case '<':
         return left < right;
-      case ">=":
+      case '>=':
         return left >= right;
-      case "<=":
+      case '<=':
         return left <= right;
     }
   }

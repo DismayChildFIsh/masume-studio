@@ -6,7 +6,9 @@ import type {
   CommandSpec,
   OriginalCallCommandId,
   Project,
+  VarType,
 } from '../../domain/types.js';
+import { ARRAY_COMMANDS } from './array-commands.js';
 import { EVENT_COMMANDS } from './event-commands.js';
 import { SPRITE_COMMANDS } from './sprite-commands.js';
 import { CALC_AND_CONTROL_COMMANDS } from './calc-control.js';
@@ -108,14 +110,84 @@ class CommandRegistryImpl {
     node: CommandNode,
     project: Project,
     enclosingDefine?: CommandNode,
+    ancestors?: readonly CommandNode[],
   ): readonly CommandParamSpec[] {
     if (node.commandId === 'return') {
+      const returns = enclosingDefine?.returns;
+      if (returns && returns.length > 0) {
+        return returns.map((r, idx) => {
+          const vt: VarType = r.varType ?? 'scalar';
+          return {
+            name: r.name || (returns.length === 1 ? '戻り値' : `戻り値${idx + 1}`),
+            allowedTypes:
+              vt === 'scalar'
+                ? (['Number', 'Variable'] as const)
+                : (['Variable'] as const),
+            allowedVarTypes: [vt],
+          };
+        });
+      }
+      if (returns) return [];
       const count = enclosingDefine?.returnCount ?? 0;
       if (count <= 0) return [];
       return Array.from({ length: count }, (_, idx) => ({
         name: count === 1 ? '戻り値' : `戻り値${idx + 1}`,
         allowedTypes: ['Number', 'Variable'] as const,
+        allowedVarTypes: ['scalar'],
       }));
+    }
+
+    if (node.commandId === 'assignment') {
+      const targetArg = node.arguments[0];
+      let targetVarType: VarType = 'scalar';
+      if (targetArg && targetArg[0] === 'Variable') {
+        const varId = targetArg[1];
+        const searchAncestors = ancestors ?? (enclosingDefine ? [enclosingDefine] : []);
+        let found = false;
+        for (let i = searchAncestors.length - 1; i >= 0 && !found; i--) {
+          const anc = searchAncestors[i];
+          if (!anc) continue;
+          for (const lv of anc.localVars ?? []) {
+            if (lv.id === varId) {
+              targetVarType = lv.varType ?? 'scalar';
+              found = true;
+              break;
+            }
+          }
+          if (!found && anc.commandId === 'define') {
+            for (const p of anc.params ?? []) {
+              if (p.id === varId) {
+                targetVarType = p.varType ?? 'scalar';
+                found = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!found) {
+          const gv = project.variables.find((v) => v.id === varId);
+          if (gv) targetVarType = gv.varType ?? 'scalar';
+        }
+      }
+      return [
+        {
+          name: '代入先',
+          allowedTypes: ['Variable'],
+          allowedVarTypes: ['scalar', 'array1d', 'array2d'],
+          rejectReadOnly: true,
+        },
+        targetVarType === 'scalar'
+          ? {
+              name: '代入元',
+              allowedTypes: ['Number', 'Variable'],
+              allowedVarTypes: ['scalar'],
+            }
+          : {
+              name: '代入元',
+              allowedTypes: ['Variable'],
+              allowedVarTypes: [targetVarType],
+            },
+      ];
     }
 
     if (this.isOriginalCallId(node.commandId)) {
@@ -124,10 +196,14 @@ class CommandRegistryImpl {
         (c) => c.commandId === 'define' && c.id === defId,
       );
       if (!defNode) return [];
-      return (defNode.params ?? []).map((p) => ({
-        name: p.name || '引数',
-        allowedTypes: p.allowedTypes,
-      }));
+      return (defNode.params ?? []).map((p) => {
+        const vt: VarType = p.varType ?? 'scalar';
+        return {
+          name: p.name || '引数',
+          allowedTypes: vt === 'scalar' ? (['Number', 'Variable'] as const) : (['Variable'] as const),
+          allowedVarTypes: [vt],
+        };
+      });
     }
 
     const spec = this.specMap.get(node.commandId as BuiltinCommandId);
@@ -151,11 +227,17 @@ class CommandRegistryImpl {
         commandId: `original:${cmd.id}`,
         defineNode: cmd,
         name,
-        params: (cmd.params ?? []).map((p) => ({
-          name: p.name || '引数',
-          allowedTypes: p.allowedTypes,
-        })),
-        returnCount: Math.max(0, Math.floor(cmd.returnCount ?? 0)),
+        params: (cmd.params ?? []).map((p) => {
+          const vt: VarType = p.varType ?? 'scalar';
+          return {
+            name: p.name || '引数',
+            allowedTypes: vt === 'scalar' ? (['Number', 'Variable'] as const) : (['Variable'] as const),
+            allowedVarTypes: [vt],
+          };
+        }),
+        returnCount: cmd.returns
+          ? cmd.returns.length
+          : Math.max(0, Math.floor(cmd.returnCount ?? 0)),
       });
     }
     return result;
@@ -166,6 +248,7 @@ const ALL_BUILTIN_COMMANDS: readonly CommandSpec[] = [
   ...EVENT_COMMANDS,
   ...SPRITE_COMMANDS,
   ...CALC_AND_CONTROL_COMMANDS,
+  ...ARRAY_COMMANDS,
 ];
 
 /** アプリ全体で共有するコマンドレジストリのシングルトンインスタンス */

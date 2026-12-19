@@ -33,6 +33,7 @@ export interface EditorViewCallbacks {
     ancestors: readonly CommandNode[],
   ) => void;
   readonly onOpenDefineModal: (defineNode: CommandNode) => void;
+  readonly onOpenLocalVarsModal: (containerNode: CommandNode) => void;
 }
 
 /** 下端の浮遊「＋」ボタン(FAB)やフッター境界と重ならないための安全余白(px) */
@@ -220,6 +221,7 @@ export class EditorView {
   }
 
   private render(snapshot: StoreSnapshot): void {
+    this.rasterizer.setCustomSprites(snapshot.project.sprites);
     const scrollParent = this.getScrollContainer();
     const prevScrollTop = scrollParent ? scrollParent.scrollTop : 0;
     const anchorId = this.pendingAnchorNodeId;
@@ -352,7 +354,7 @@ export class EditorView {
           ),
         );
 
-        if (node.commandId === 'if') {
+        if (node.commandId === 'if' || node.commandId === 'if_button') {
           nodeWrap.appendChild(
             this.renderSlotContainer(
               node,
@@ -456,8 +458,11 @@ export class EditorView {
       node,
       snapshot.project,
       enclosingDefine,
+      ancestors,
     );
-    const availableVars = getAvailableVariables(snapshot.project, ancestors);
+    const argAncestors =
+      node.commandId === 'loop' ? [...ancestors, node] : ancestors;
+    const availableVars = getAvailableVariables(snapshot.project, argAncestors);
     const varMap = new Map(availableVars.map((v) => [v.id, v]));
     const argsDisabled = !snapshot.mode.canEditArguments;
 
@@ -488,24 +493,32 @@ export class EditorView {
             argVal,
             varMap,
             pSpec.warnOnlyWhenUnset === true,
+            pSpec.optional === true,
             argsDisabled,
-            () => this.callbacks.onOpenArgModal(node, i, pSpec, ancestors),
+            () => this.callbacks.onOpenArgModal(node, i, pSpec, argAncestors),
           ),
         );
       }
 
       if (CommandRegistry.isOriginalCallId(node.commandId) && returnCount > 0) {
+        const defId = CommandRegistry.extractDefineId(node.commandId);
+        const defNode = snapshot.project.commands.find(
+          (c) => c.commandId === 'define' && c.id === defId,
+        );
         if (!this.showArgumentNames) {
           argsWrap.appendChild(el('span', { className: 'arg-sym' }, '→'));
         }
         for (let rIdx = 0; rIdx < returnCount; rIdx++) {
           const retTarget = node.returnTargets?.[rIdx] ?? null;
+          const retName =
+            defNode?.returns?.[rIdx]?.name.trim() || `戻り値${rIdx + 1}`;
           argsWrap.appendChild(
             this.renderArgPill(
-              `戻り値${rIdx + 1}`,
+              retName,
               retTarget,
               varMap,
               false,
+              true,
               argsDisabled,
               () =>
                 this.callbacks.onOpenReturnTargetModal(node, rIdx, ancestors),
@@ -570,18 +583,26 @@ export class EditorView {
     arg: ArgValue | null,
     varMap: ReadonlyMap<string, ScopedVariableInfo>,
     warnOnlyWhenUnset: boolean,
+    optional: boolean,
     disabled: boolean,
     onOpen: () => void,
   ): HTMLButtonElement {
     const isUnset = arg === null;
     const statusClass = isUnset
-      ? warnOnlyWhenUnset
-        ? ' is-warn-unset'
-        : ' is-unset'
+      ? optional
+        ? ''
+        : warnOnlyWhenUnset
+          ? ' is-warn-unset'
+          : ' is-unset'
       : '';
 
     let spriteIconEl: HTMLCanvasElement | null = null;
-    if (arg && arg[0] === 'Sprite' && SpriteCatalog.has(arg[1])) {
+    const customSprites = this.store.getSnapshot().project.sprites ?? [];
+    if (
+      arg &&
+      arg[0] === 'Sprite' &&
+      (SpriteCatalog.has(arg[1]) || customSprites.some((s) => s.id === arg[1]))
+    ) {
       spriteIconEl = document.createElement('canvas');
       spriteIconEl.width = 16;
       spriteIconEl.height = 16;
@@ -630,7 +651,9 @@ export class EditorView {
         return arg[1];
       case 'Sprite': {
         const s = SpriteCatalog.getById(arg[1]);
-        return s ? s.def.name : arg[1];
+        if (s) return s.def.name;
+        const cs = this.store.getSnapshot().project.sprites?.find((sp) => sp.id === arg[1]);
+        return cs ? cs.name : arg[1];
       }
       case 'Gamepad': {
         const names: Record<string, string> = {
@@ -643,6 +666,8 @@ export class EditorView {
         };
         return names[arg[1]] ?? arg[1];
       }
+      case 'SortOrder':
+        return arg[1] === 'desc' ? '降順' : '昇順';
     }
   }
 
@@ -721,7 +746,7 @@ export class EditorView {
       }
     }
 
-    if (node.commandId === 'define') {
+    if (node.slots.body !== undefined) {
       bar.appendChild(
         el(
           'button',
@@ -730,7 +755,13 @@ export class EditorView {
             type: 'button',
             title: '設定',
             ariaLabel: '設定',
-            onClick: () => this.callbacks.onOpenDefineModal(node),
+            onClick: () => {
+              if (node.commandId === 'define') {
+                this.callbacks.onOpenDefineModal(node);
+              } else {
+                this.callbacks.onOpenLocalVarsModal(node);
+              }
+            },
           },
           this.formatActionLabel('⚙️', '設定'),
         ),
@@ -905,20 +936,30 @@ export class EditorView {
         : [];
       return [...paramItems, ...localItems];
     }
+    if (!isExpanded) return [];
+    const items: { kindLabel: string; label: string }[] = [];
     if (CommandRegistry.isBuiltinId(node.commandId)) {
       const spec = CommandRegistry.getSpec(node.commandId);
-      if (spec?.localVars && isExpanded) {
-        return spec.localVars.map((lv) => ({
+      for (const lv of spec?.localVars ?? []) {
+        const rawName = node.builtinLocalNames?.[lv.id]?.trim() || lv.name;
+        items.push({
           kindLabel: '変数:',
-          label: lv.name.startsWith('_') ? lv.name : `_${lv.name}`,
-        }));
+          label: rawName.startsWith('_') ? rawName : `_${rawName}`,
+        });
       }
     }
-    return [];
+    for (const lv of node.localVars ?? []) {
+      const raw = lv.name || 'ローカル変数';
+      items.push({
+        kindLabel: '変数:',
+        label: raw.startsWith('_') ? raw : `_${raw}`,
+      });
+    }
+    return items;
   }
 
   private getSlotLabel(node: CommandNode, slotKey: SlotKey): string {
-    if (node.commandId === 'if' && slotKey === 'body') return '条件成立時';
+    if ((node.commandId === 'if' || node.commandId === 'if_button') && slotKey === 'body') return '条件成立時';
     if (CommandRegistry.isBuiltinId(node.commandId)) {
       const spec = CommandRegistry.getSpec(node.commandId);
       const found = spec?.slots.find((s) => s.key === slotKey);
@@ -941,7 +982,9 @@ export class EditorView {
         nameArg && nameArg[0] === 'String' && nameArg[1].trim()
           ? nameArg[1]
           : '(名称未設定)';
-      const returnCount = Math.max(0, Math.floor(defNode?.returnCount ?? 0));
+      const returnCount = defNode?.returns
+        ? defNode.returns.length
+        : Math.max(0, Math.floor(defNode?.returnCount ?? 0));
       return {
         title: name,
         hasReturnBadge: returnCount > 0,
@@ -953,7 +996,9 @@ export class EditorView {
       const spec = CommandRegistry.getSpec(node.commandId);
       const returnCount =
         node.commandId === 'define'
-          ? Math.max(0, Math.floor(node.returnCount ?? 0))
+          ? node.returns
+            ? node.returns.length
+            : Math.max(0, Math.floor(node.returnCount ?? 0))
           : 0;
       return {
         title: spec ? spec.name : node.commandId,
@@ -988,7 +1033,11 @@ export class EditorView {
     const checkNode = (list: readonly CommandNode[]): void => {
       for (const c of list) {
         if (chainIds.has(c.id)) {
-          if (c.commandId === 'loop' || c.commandId === 'repeat') {
+          if (
+            c.commandId === 'loop' ||
+            c.commandId === 'repeat' ||
+            c.commandId === 'for_each'
+          ) {
             isInsideLoop = true;
           }
           if (c.commandId === 'define') {

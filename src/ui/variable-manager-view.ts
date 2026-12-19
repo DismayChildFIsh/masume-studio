@@ -1,6 +1,7 @@
 import { createCopiedVariable, generateId } from '../domain/tree-ops.js';
 import { VariableCopySelectModeState } from '../state/editor-modes.js';
-import type { CommandNode, Project, Variable } from '../domain/types.js';
+import { CommandRegistry } from '../master/commands/index.js';
+import type { CommandNode, Project, Variable, VarType } from '../domain/types.js';
 import type { ProjectStore, StoreSnapshot } from '../state/project-store.js';
 import { clearElement, createToggleSwitch, el } from './dom-helpers.js';
 
@@ -283,26 +284,92 @@ export class VariableManagerView {
       this.renameVariableAndSync(variable.id, nextName);
     });
 
-    const initInput = document.createElement('input');
-    initInput.type = 'number';
-    initInput.step = 'any';
-    initInput.value = String(variable.initial);
-    initInput.disabled = isCopyMode;
-    initInput.style.width = '70px';
-    initInput.style.minHeight = '36px';
-    initInput.style.padding = '4px 6px';
-    if (isCopyMode) {
-      initInput.style.pointerEvents = 'none';
-    } else {
-      initInput.addEventListener('click', (ev) => ev.stopPropagation());
+    const curType: VarType = variable.varType ?? 'scalar';
+    const typeSelect = document.createElement('select');
+    typeSelect.className = 'var-type-select';
+    typeSelect.disabled = isCopyMode;
+    for (const [val, label] of [
+      ['scalar', '数値'],
+      ['array1d', '1次元'],
+      ['array2d', '2次元'],
+    ] as const) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      if (curType === val) opt.selected = true;
+      typeSelect.appendChild(opt);
     }
-    initInput.addEventListener('change', () => {
-      const parsed = Number(initInput.value);
-      const safe = Number.isFinite(parsed)
-        ? Math.max(-9999, Math.min(9999, parsed))
-        : 0;
-      this.updateVariable(variable.id, { initial: safe });
+    if (isCopyMode) {
+      typeSelect.style.pointerEvents = 'none';
+    } else {
+      typeSelect.addEventListener('click', (ev) => ev.stopPropagation());
+    }
+    typeSelect.addEventListener('change', () => {
+      const nextType = typeSelect.value as VarType;
+      this.updateVariable(variable.id, { varType: nextType });
     });
+
+    const makeNumInput = (
+      val: number,
+      min: number,
+      max: number,
+      step: string,
+      width: string,
+      onCommit: (safe: number) => void,
+    ): HTMLInputElement => {
+      const inp = document.createElement('input');
+      inp.type = 'number';
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = step;
+      inp.value = String(val);
+      inp.disabled = isCopyMode;
+      inp.style.width = width;
+      inp.style.minHeight = '36px';
+      inp.style.padding = '4px 6px';
+      if (isCopyMode) {
+        inp.style.pointerEvents = 'none';
+      } else {
+        inp.addEventListener('click', (ev) => ev.stopPropagation());
+      }
+      inp.addEventListener('change', () => {
+        const parsed = Number(inp.value);
+        const safe = Number.isFinite(parsed)
+          ? Math.max(min, Math.min(max, step === '1' ? Math.trunc(parsed) : parsed))
+          : 0;
+        inp.value = String(safe);
+        onCommit(safe);
+      });
+      return inp;
+    };
+
+    const initControls: HTMLElement[] = [];
+    if (curType === 'scalar') {
+      initControls.push(
+        el('span', { className: 'arg-label' }, '初期値:'),
+        makeNumInput(variable.initial, -9999, 9999, 'any', '68px', (safe) => {
+          this.updateVariable(variable.id, { initial: safe });
+        }),
+      );
+    } else if (curType === 'array1d') {
+      initControls.push(
+        el('span', { className: 'arg-label' }, '要素数:'),
+        makeNumInput(variable.initialLength ?? 0, 0, 10000, '1', '64px', (safe) => {
+          this.updateVariable(variable.id, { initialLength: safe });
+        }),
+      );
+    } else {
+      initControls.push(
+        el('span', { className: 'arg-label' }, '行数:'),
+        makeNumInput(variable.initialRows ?? 0, 0, 1000, '1', '56px', (safe) => {
+          this.updateVariable(variable.id, { initialRows: safe });
+        }),
+        el('span', { className: 'arg-label' }, '列数:'),
+        makeNumInput(variable.initialCols ?? 0, 0, 1000, '1', '56px', (safe) => {
+          this.updateVariable(variable.id, { initialCols: safe });
+        }),
+      );
+    }
 
     const readOnlyToggle = el(
       'button',
@@ -351,8 +418,8 @@ export class VariableManagerView {
           ]
         : []),
       nameInput,
-      el('span', { className: 'arg-label' }, '初期値:'),
-      initInput,
+      typeSelect,
+      ...initControls,
       readOnlyToggle,
     );
 
@@ -453,7 +520,7 @@ export class VariableManagerView {
 
   private updateVariable(
     variableId: string,
-    patch: Partial<Pick<Variable, 'initial' | 'readOnly'>>,
+    patch: Partial<Pick<Variable, 'initial' | 'initialLength' | 'initialRows' | 'initialCols' | 'readOnly' | 'varType'>>,
   ): void {
     this.store.dispatch((prev) => ({
       ...prev,
@@ -499,25 +566,52 @@ export class VariableManagerView {
     project: Project,
   ): readonly LocalVariableDisplay[] {
     const list: LocalVariableDisplay[] = [];
-    for (const cmd of project.commands) {
-      if (cmd.commandId === 'tap') {
-        list.push({ nodeId: cmd.id, name: 'X', owner: 'タップイベント' });
-        list.push({ nodeId: cmd.id, name: 'Y', owner: 'タップイベント' });
-      } else if (cmd.commandId === 'define' && cmd.params) {
-        const nameArg = cmd.arguments[0];
-        const defName =
-          nameArg && nameArg[0] === 'String' && nameArg[1].trim()
-            ? nameArg[1]
-            : '定義(名称未設定)';
-        for (const p of cmd.params) {
+    const typeTag = (vt?: VarType): string =>
+      vt === 'array1d' ? ' [1次元]' : vt === 'array2d' ? ' [2次元]' : '';
+
+    const walk = (nodes: readonly CommandNode[]): void => {
+      for (const cmd of nodes) {
+        const spec = CommandRegistry.isBuiltinId(cmd.commandId)
+          ? CommandRegistry.getSpec(cmd.commandId)
+          : undefined;
+        let owner = spec?.name ?? cmd.commandId;
+        if (cmd.commandId === 'define') {
+          const nameArg = cmd.arguments[0];
+          owner =
+            nameArg && nameArg[0] === 'String' && nameArg[1].trim()
+              ? nameArg[1]
+              : '定義(名称未設定)';
+          for (const p of cmd.params ?? []) {
+            list.push({
+              nodeId: cmd.id,
+              name: `${p.name || '引数'}${typeTag(p.varType)}`,
+              owner,
+            });
+          }
+        }
+        if (spec?.localVars) {
+          for (const lv of spec.localVars) {
+            list.push({
+              nodeId: cmd.id,
+              name: lv.name.startsWith('_') ? lv.name : `_${lv.name}`,
+              owner,
+            });
+          }
+        }
+        for (const lv of cmd.localVars ?? []) {
+          const raw = lv.name || 'ローカル変数';
+          const disp = raw.startsWith('_') ? raw : `_${raw}`;
           list.push({
             nodeId: cmd.id,
-            name: p.name || '引数',
-            owner: defName,
+            name: `${disp}${typeTag(lv.varType)}`,
+            owner,
           });
         }
+        if (cmd.slots.body) walk(cmd.slots.body);
+        if (cmd.slots.elseBody) walk(cmd.slots.elseBody);
       }
-    }
+    };
+    walk(project.commands);
     return list;
   }
 }

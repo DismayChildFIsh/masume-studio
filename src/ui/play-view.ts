@@ -6,8 +6,10 @@ import {
   type RunnerStatus,
 } from '../engine/game-runner.js';
 import { encodeProjectToHash, MAX_SHARE_BYTES, shareProjectUrl } from '../io/url-share.js';
+import type { RuntimeValue } from '../engine/runtime-context.js';
 import { CanvasRenderer } from '../renderer/canvas-renderer.js';
 import { clearElement, el } from './dom-helpers.js';
+import { WatchModal } from './watch-modal.js';
 
 export interface PlayViewCallbacks {
   readonly onExitPlay: () => void;
@@ -53,11 +55,24 @@ export class PlayView {
   private readonly activeAbPointers = new Map<number, GamepadButton>();
   private abBtnEls = new Map<GamepadButton, HTMLButtonElement>();
 
+  private readonly watchModal: WatchModal;
+  private readonly watchOverlayEl: HTMLElement;
+  private readonly watchOverlayHandleEl: HTMLElement;
+  private readonly watchOverlayBodyEl: HTMLElement;
+  private readonly watchOverlayResizeEl: HTMLElement;
+  private readonly watchStageEl: HTMLElement;
+  private readonly watchedVarIds = new Set<string>();
+  private readonly watchItemValEls = new Map<string, HTMLElement>();
+  private watchItemKey = '';
+  private watchRafId: number | null = null;
+  private lastWatchTick = 0;
+
   constructor(options: {
     screenEl: HTMLElement;
     headerEl: HTMLElement;
     canvasEl: HTMLCanvasElement;
     padEl: HTMLElement;
+    modalRootEl: HTMLElement;
     callbacks: PlayViewCallbacks;
   }) {
     this.screenEl = options.screenEl;
@@ -66,9 +81,37 @@ export class PlayView {
     this.padEl = options.padEl;
     this.callbacks = options.callbacks;
 
+    this.watchModal = new WatchModal(options.modalRootEl);
+    this.watchOverlayHandleEl = el(
+      'div',
+      { className: 'watch-overlay-handle', ariaLabel: 'ウォッチリストを移動' },
+      el('span', { className: 'watch-overlay-grip' }, '⋮⋮'),
+      el('span', { className: 'watch-overlay-title' }, 'ウォッチリスト'),
+    );
+    this.watchOverlayBodyEl = el('div', { className: 'watch-overlay-body' });
+    this.watchOverlayResizeEl = el(
+      'div',
+      { className: 'watch-overlay-resize', ariaLabel: 'サイズ変更' },
+      '◢',
+    );
+    this.watchOverlayEl = el(
+      'div',
+      { className: 'watch-overlay', hidden: true },
+      this.watchOverlayHandleEl,
+      this.watchOverlayBodyEl,
+      this.watchOverlayResizeEl,
+    );
+    this.watchStageEl =
+      (this.canvasEl.closest('.play-stage') as HTMLElement | null) ?? this.screenEl;
+    this.watchStageEl.appendChild(this.watchOverlayEl);
+    this.bindWatchOverlayInteractions();
+
     this.renderer = new CanvasRenderer(this.canvasEl);
     this.runner = new GameRunner({
-      onRender: (board) => this.renderer.render(board),
+      onRender: (board) => {
+        this.renderer.render(board);
+        this.renderWatchOverlay();
+      },
       onStatusChange: (status) => {
         this.runnerStatus = status;
         this.renderHeader();
@@ -90,8 +133,16 @@ export class PlayView {
    */
   openAndStart(project: Project): void {
     this.currentProject = project;
+    const validVarIds = new Set(project.variables.map((v) => v.id));
+    for (const id of [...this.watchedVarIds]) {
+      if (!validVarIds.has(id)) this.watchedVarIds.delete(id);
+    }
+    this.renderer.setCustomSprites(project.sprites);
     this.screenEl.hidden = false;
     this.clearPadVisualState();
+    this.renderHeader();
+    this.renderWatchOverlay();
+    this.syncWatchLoop();
     void this.runner.start(project);
   }
 
@@ -99,6 +150,9 @@ export class PlayView {
    * ゲームを停止し、プレイ画面を閉じます。
    */
   close(): void {
+    this.watchModal.close();
+    this.stopWatchLoop();
+    this.watchOverlayEl.hidden = true;
     this.runner.stop();
     this.clearPadVisualState();
     this.screenEl.hidden = true;
@@ -186,6 +240,16 @@ export class PlayView {
       el(
         'button',
         {
+          className: `icon-btn${this.watchedVarIds.size > 0 ? ' is-active' : ''}`,
+          type: 'button',
+          ariaLabel: '変数ウォッチ',
+          onClick: () => this.openWatchModal(),
+        },
+        '👁',
+      ),
+      el(
+        'button',
+        {
           className: 'icon-btn',
           type: 'button',
           ariaLabel: '共有',
@@ -206,6 +270,260 @@ export class PlayView {
     );
 
     this.headerEl.append(leftGroup, centerGroup, rightGroup);
+  }
+
+  private openWatchModal(): void {
+    if (!this.currentProject) return;
+    this.watchModal.open({
+      project: this.currentProject,
+      getGlobals: () => this.runner.getGlobals(),
+      watchedIds: this.watchedVarIds,
+      onToggleWatch: (varId) => {
+        if (this.watchedVarIds.has(varId)) {
+          this.watchedVarIds.delete(varId);
+        } else {
+          this.watchedVarIds.add(varId);
+        }
+        this.renderWatchOverlay();
+        this.renderHeader();
+        this.syncWatchLoop();
+      },
+      onClose: () => {
+        this.renderWatchOverlay();
+        this.syncWatchLoop();
+      },
+    });
+  }
+
+  private syncWatchLoop(): void {
+    if (this.screenEl.hidden || this.watchedVarIds.size === 0) {
+      this.stopWatchLoop();
+      return;
+    }
+    if (this.watchRafId !== null) return;
+    const tick = (now: number): void => {
+      if (this.screenEl.hidden || this.watchedVarIds.size === 0) {
+        this.watchRafId = null;
+        return;
+      }
+      if (now - this.lastWatchTick >= 100) {
+        this.lastWatchTick = now;
+        this.renderWatchOverlay();
+      }
+      this.watchRafId = requestAnimationFrame(tick);
+    };
+    this.lastWatchTick = performance.now();
+    this.watchRafId = requestAnimationFrame(tick);
+  }
+
+  private stopWatchLoop(): void {
+    if (this.watchRafId !== null) {
+      cancelAnimationFrame(this.watchRafId);
+      this.watchRafId = null;
+    }
+  }
+
+  private bindWatchOverlayInteractions(): void {
+    // 1. タイトルバーのドラッグでフロート全体を移動（ヘッダー下のステージ内）
+    let moveState: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      originLeft: number;
+      originTop: number;
+    } | null = null;
+
+    this.watchOverlayHandleEl.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const stageRect = this.watchStageEl.getBoundingClientRect();
+      const rect = this.watchOverlayEl.getBoundingClientRect();
+      moveState = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        originLeft: rect.left - stageRect.left,
+        originTop: rect.top - stageRect.top,
+      };
+      this.watchOverlayHandleEl.setPointerCapture(ev.pointerId);
+    });
+
+    this.watchOverlayHandleEl.addEventListener('pointermove', (ev) => {
+      if (!moveState || ev.pointerId !== moveState.pointerId) return;
+      ev.preventDefault();
+      const stageRect = this.watchStageEl.getBoundingClientRect();
+      const rect = this.watchOverlayEl.getBoundingClientRect();
+      const maxLeft = Math.max(0, stageRect.width - rect.width);
+      const maxTop = Math.max(0, stageRect.height - rect.height);
+      const nextLeft = Math.max(
+        0,
+        Math.min(maxLeft, moveState.originLeft + (ev.clientX - moveState.startX)),
+      );
+      const nextTop = Math.max(
+        0,
+        Math.min(maxTop, moveState.originTop + (ev.clientY - moveState.startY)),
+      );
+      this.watchOverlayEl.style.left = `${nextLeft}px`;
+      this.watchOverlayEl.style.top = `${nextTop}px`;
+    });
+
+    const endMove = (ev: PointerEvent): void => {
+      if (!moveState || ev.pointerId !== moveState.pointerId) return;
+      try {
+        this.watchOverlayHandleEl.releasePointerCapture(ev.pointerId);
+      } catch {
+        // 既に解除済みなら無視
+      }
+      moveState = null;
+    };
+    this.watchOverlayHandleEl.addEventListener('pointerup', endMove);
+    this.watchOverlayHandleEl.addEventListener('pointercancel', endMove);
+
+    // 2. 右下ハンドルのドラッグでフロートサイズを変更
+    let resizeState: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      originW: number;
+      originH: number;
+      originLeft: number;
+      originTop: number;
+    } | null = null;
+
+    this.watchOverlayResizeEl.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const stageRect = this.watchStageEl.getBoundingClientRect();
+      const rect = this.watchOverlayEl.getBoundingClientRect();
+      resizeState = {
+        pointerId: ev.pointerId,
+        startX: ev.clientX,
+        startY: ev.clientY,
+        originW: rect.width,
+        originH: rect.height,
+        originLeft: rect.left - stageRect.left,
+        originTop: rect.top - stageRect.top,
+      };
+      this.watchOverlayResizeEl.setPointerCapture(ev.pointerId);
+    });
+
+    this.watchOverlayResizeEl.addEventListener('pointermove', (ev) => {
+      if (!resizeState || ev.pointerId !== resizeState.pointerId) return;
+      ev.preventDefault();
+      const stageRect = this.watchStageEl.getBoundingClientRect();
+      const minW = 120;
+      const minH = 56;
+      const maxW = Math.max(minW, stageRect.width - resizeState.originLeft);
+      const maxH = Math.max(minH, stageRect.height - resizeState.originTop);
+      const nextW = Math.max(
+        minW,
+        Math.min(maxW, resizeState.originW + (ev.clientX - resizeState.startX)),
+      );
+      const nextH = Math.max(
+        minH,
+        Math.min(maxH, resizeState.originH + (ev.clientY - resizeState.startY)),
+      );
+      this.watchOverlayEl.style.width = `${nextW}px`;
+      this.watchOverlayEl.style.height = `${nextH}px`;
+    });
+
+    const endResize = (ev: PointerEvent): void => {
+      if (!resizeState || ev.pointerId !== resizeState.pointerId) return;
+      try {
+        this.watchOverlayResizeEl.releasePointerCapture(ev.pointerId);
+      } catch {
+        // 既に解除済みなら無視
+      }
+      resizeState = null;
+    };
+    this.watchOverlayResizeEl.addEventListener('pointerup', endResize);
+    this.watchOverlayResizeEl.addEventListener('pointercancel', endResize);
+
+    // オーバーレイ上のタップが裏の盤面タップへ漏れないようにする
+    this.watchOverlayEl.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+    });
+  }
+
+  private formatWatchOverlayValue(
+    varType: string | undefined,
+    val: RuntimeValue | undefined,
+  ): string {
+    const fmt = (n: number): string => {
+      if (!Number.isFinite(n)) return String(n);
+      return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+    };
+    if (varType === 'array1d') {
+      const arr = Array.isArray(val) ? (val as readonly number[]) : [];
+      return `[${arr.map((n) => (typeof n === 'number' ? fmt(n) : '0')).join(',')}]`;
+    }
+    if (varType === 'array2d') {
+      const mat = Array.isArray(val) ? (val as readonly (readonly number[])[]) : [];
+      if (mat.length === 0) return '[]';
+      return mat
+        .map((row) =>
+          Array.isArray(row)
+            ? `[${row.map((n) => (typeof n === 'number' ? fmt(n) : '0')).join(',')}]`
+            : '[]',
+        )
+        .join('\n');
+    }
+    return typeof val === 'number' ? fmt(val) : '0';
+  }
+
+  private renderWatchOverlay(): void {
+    if (
+      this.screenEl.hidden ||
+      !this.currentProject ||
+      this.watchedVarIds.size === 0
+    ) {
+      this.watchOverlayEl.hidden = true;
+      return;
+    }
+
+    const watchedVars = this.currentProject.variables.filter((v) =>
+      this.watchedVarIds.has(v.id),
+    );
+    if (watchedVars.length === 0) {
+      this.watchOverlayEl.hidden = true;
+      return;
+    }
+
+    const nextKey = watchedVars
+      .map((v) => `${v.id}:${v.name}:${v.varType ?? 'scalar'}`)
+      .join('|');
+
+    if (nextKey !== this.watchItemKey) {
+      this.watchItemKey = nextKey;
+      this.watchItemValEls.clear();
+      clearElement(this.watchOverlayBodyEl);
+      for (const v of watchedVars) {
+        const is2d = v.varType === 'array2d';
+        const valEl = el('span', {
+          className: `watch-overlay-val${is2d ? ' is-matrix' : ''}`,
+        });
+        this.watchItemValEls.set(v.id, valEl);
+        this.watchOverlayBodyEl.appendChild(
+          el(
+            'div',
+            { className: `watch-overlay-item${is2d ? ' is-matrix' : ''}` },
+            el('span', { className: 'watch-overlay-name' }, `${v.name || '(無名)'}:`),
+            valEl,
+          ),
+        );
+      }
+    }
+
+    const globals = this.runner.getGlobals();
+    for (const v of watchedVars) {
+      const valEl = this.watchItemValEls.get(v.id);
+      if (!valEl) continue;
+      const nextText = this.formatWatchOverlayValue(v.varType, globals.get(v.id));
+      if (valEl.textContent !== nextText) {
+        valEl.textContent = nextText;
+      }
+    }
+    this.watchOverlayEl.hidden = false;
   }
 
   private bindCanvasTap(): void {

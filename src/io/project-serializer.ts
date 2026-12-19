@@ -5,11 +5,14 @@ import type {
   CommandNode,
   CommandSlots,
   ComparisonSymbol,
+  CustomSprite,
   GamepadButton,
   OperatorSymbol,
   ParamDef,
   Project,
+  SortOrder,
   Variable,
+  VarType,
 } from '../domain/types.js';
 import { CommandRegistry } from '../master/commands/index.js';
 import { SpriteCatalog } from '../master/sprites/index.js';
@@ -18,7 +21,7 @@ const MAX_STRING_LEN = 50;
 const MIN_NUMBER = -9999;
 const MAX_NUMBER = 9999;
 
-const VALID_OPERATORS = new Set<string>(['+', '-', '*', '/', '%']);
+const VALID_OPERATORS = new Set<string>(['+', '-', '*', '/', '%', '^']);
 const VALID_COMPARISONS = new Set<string>(['==', '!=', '>', '<', '>=', '<=']);
 const VALID_GAMEPAD = new Set<string>(['A', 'B', 'Up', 'Down', 'Left', 'Right']);
 
@@ -36,11 +39,21 @@ function clampNumber(value: unknown): number {
   return Math.max(MIN_NUMBER, Math.min(MAX_NUMBER, value));
 }
 
+function clampNonNegInt(value: unknown, max: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(max, Math.trunc(value)));
+}
+
 function truncateString(value: unknown): string {
   if (typeof value !== 'string') return '';
   return value.length > MAX_STRING_LEN
     ? value.slice(0, MAX_STRING_LEN)
     : value;
+}
+
+function normalizeVarType(value: unknown): VarType | undefined {
+  if (value === 'array1d' || value === 'array2d') return value;
+  return undefined;
 }
 
 /**
@@ -59,10 +72,21 @@ function normalizeVariables(rawList: readonly unknown[]): readonly Variable[] {
     if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) continue;
 
     seenIds.add(id);
+    const varType = normalizeVarType(item['varType']);
     result.push({
       id,
       name: truncateString(item['name']),
+      ...(varType ? { varType } : {}),
       initial: clampNumber(item['initial']),
+      ...(varType === 'array1d'
+        ? { initialLength: clampNonNegInt(item['initialLength'], 10000) }
+        : {}),
+      ...(varType === 'array2d'
+        ? {
+            initialRows: clampNonNegInt(item['initialRows'], 1000),
+            initialCols: clampNonNegInt(item['initialCols'], 1000),
+          }
+        : {}),
       readOnly: item['readOnly'] === true,
     });
   }
@@ -72,6 +96,34 @@ function normalizeVariables(rawList: readonly unknown[]): readonly Variable[] {
 /**
  * define コマンドの仮引数定義配列を正規化します。
  */
+function normalizeCustomSprites(rawList: unknown): readonly CustomSprite[] {
+  if (!Array.isArray(rawList)) return [];
+  const result: CustomSprite[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of rawList) {
+    if (!isPlainObject(item)) continue;
+    const id = item['id'];
+    if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) continue;
+
+    const rawPixels = item['pixels'];
+    if (!Array.isArray(rawPixels)) continue;
+
+    const pixels: number[] = [];
+    for (let i = 0; i < 64; i++) {
+      pixels.push(rawPixels[i] === 1 ? 1 : 0);
+    }
+
+    seenIds.add(id);
+    result.push({
+      id,
+      name: truncateString(item['name']) || 'オリジナル画像',
+      pixels,
+    });
+  }
+  return result;
+}
+
 function normalizeDefineParams(rawParams: unknown): readonly ParamDef[] {
   if (!Array.isArray(rawParams)) return [];
   const result: ParamDef[] = [];
@@ -83,9 +135,11 @@ function normalizeDefineParams(rawParams: unknown): readonly ParamDef[] {
     if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) continue;
 
     seenIds.add(id);
+    const varType = normalizeVarType(item['varType']);
     result.push({
       id,
       name: truncateString(item['name']),
+      ...(varType ? { varType } : {}),
       allowedTypes: ['Number', 'Variable'],
     });
   }
@@ -99,6 +153,7 @@ function normalizeDefineParams(rawParams: unknown): readonly ParamDef[] {
 function normalizeArgTuple(
   rawArg: unknown,
   validVarIds: ReadonlySet<string>,
+  validSpriteIds: ReadonlySet<string>,
 ): ArgValue | null {
   if (!Array.isArray(rawArg) || rawArg.length !== 2) return null;
   const [typeName, rawValue] = rawArg;
@@ -126,12 +181,21 @@ function normalizeArgTuple(
       return ['Comparison', rawValue as ComparisonSymbol];
     }
     case 'Sprite': {
-      if (typeof rawValue !== 'string' || !SpriteCatalog.has(rawValue)) return null;
+      if (
+        typeof rawValue !== 'string' ||
+        (!SpriteCatalog.has(rawValue) && !validSpriteIds.has(rawValue))
+      ) {
+        return null;
+      }
       return ['Sprite', rawValue];
     }
     case 'Gamepad': {
       if (typeof rawValue !== 'string' || !VALID_GAMEPAD.has(rawValue)) return null;
       return ['Gamepad', rawValue as GamepadButton];
+    }
+    case 'SortOrder': {
+      if (rawValue !== 'asc' && rawValue !== 'desc') return null;
+      return ['SortOrder', rawValue as SortOrder];
     }
     default:
       return null;
@@ -182,6 +246,8 @@ export function importProjectFromJson(jsonText: string): ImportResult {
   }
 
   const variables = normalizeVariables(parsed['variables']);
+  const sprites = normalizeCustomSprites(parsed['sprites']);
+  const validSpriteIds = new Set<string>(sprites.map((s) => s.id));
 
   // パス1: 最上位にある有効な define ノードIDを収集し、original:<id> 呼び出しの妥当性判定に使う
   const validDefineIds = new Set<string>();
@@ -201,6 +267,7 @@ export function importProjectFromJson(jsonText: string): ImportResult {
   const baseProject: Project = {
     version: 1,
     variables,
+    sprites,
     commands: [],
   };
 
@@ -232,26 +299,52 @@ export function importProjectFromJson(jsonText: string): ImportResult {
       }
 
       const commandId = rawCommandId as CommandId;
+      // define / コンテナ固有フィールドを先に正規化（loopの条件式や子ノードがローカル変数を参照できるよう）
+      const params =
+        commandId === 'define' ? normalizeDefineParams(rawItem['params']) : undefined;
+      const parsedLocalVars = normalizeDefineParams(rawItem['localVars']);
+      const localVars =
+        commandId === 'define' || parsedLocalVars.length > 0
+          ? parsedLocalVars
+          : undefined;
+      let builtinLocalNames: Readonly<Record<string, string>> | undefined;
+      if (
+        (commandId === 'repeat' || commandId === 'for_each') &&
+        isPlainObject(rawItem['builtinLocalNames'])
+      ) {
+        const cleaned: Record<string, string> = {};
+        for (const [k, v] of Object.entries(rawItem['builtinLocalNames'])) {
+          if (typeof v === 'string' && v.trim().length > 0) {
+            cleaned[k] = truncateString(v.trim());
+          }
+        }
+        if (Object.keys(cleaned).length > 0) {
+          builtinLocalNames = cleaned;
+        }
+      }
+
+      const argValidVarIds =
+        commandId === 'loop' && parsedLocalVars.length > 0
+          ? new Set([...validVarIds, ...parsedLocalVars.map((lv) => lv.id)])
+          : validVarIds;
       const rawArgs = Array.isArray(rawItem['arguments'])
         ? rawItem['arguments']
         : [];
       const normalizedArgs = rawArgs.map((arg) =>
-        normalizeArgTuple(arg, validVarIds),
+        normalizeArgTuple(arg, argValidVarIds, validSpriteIds),
       );
-
-      // define 固有フィールドを先に正規化（子ノードが仮引数・ローカル変数を参照できるよう）
-      const params =
-        commandId === 'define' ? normalizeDefineParams(rawItem['params']) : undefined;
-      const localVars =
-        commandId === 'define'
-          ? normalizeDefineParams(rawItem['localVars'])
+      const returns =
+        commandId === 'define' && rawItem['returns'] !== undefined
+          ? normalizeDefineParams(rawItem['returns'])
           : undefined;
       const returnCount =
         commandId === 'define'
-          ? typeof rawItem['returnCount'] === 'number' &&
-            Number.isFinite(rawItem['returnCount'])
-            ? Math.max(0, Math.floor(rawItem['returnCount']))
-            : 0
+          ? returns !== undefined
+            ? returns.length
+            : typeof rawItem['returnCount'] === 'number' &&
+                Number.isFinite(rawItem['returnCount'])
+              ? Math.max(0, Math.floor(rawItem['returnCount']))
+              : 0
           : undefined;
 
       let returnTargets:
@@ -260,7 +353,7 @@ export function importProjectFromJson(jsonText: string): ImportResult {
       if (isOriginalCall) {
         returnTargets = Array.isArray(rawItem['returnTargets'])
           ? rawItem['returnTargets'].map((rt) => {
-              const normalized = normalizeArgTuple(rt, validVarIds);
+              const normalized = normalizeArgTuple(rt, validVarIds, validSpriteIds);
               return normalized && normalized[0] === 'Variable'
                 ? normalized
                 : null;
@@ -276,6 +369,8 @@ export function importProjectFromJson(jsonText: string): ImportResult {
         slots: {},
         ...(params !== undefined ? { params } : {}),
         ...(localVars !== undefined ? { localVars } : {}),
+        ...(builtinLocalNames !== undefined ? { builtinLocalNames } : {}),
+        ...(returns !== undefined ? { returns } : {}),
         ...(returnCount !== undefined ? { returnCount } : {}),
         ...(returnTargets !== undefined ? { returnTargets } : {}),
       };
@@ -320,6 +415,7 @@ export function importProjectFromJson(jsonText: string): ImportResult {
     project: {
       version: 1,
       variables,
+      sprites,
       commands: normalizedCommands,
     },
   };

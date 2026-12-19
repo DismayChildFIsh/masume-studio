@@ -48,6 +48,7 @@ export const EVENT_COMMANDS: readonly CommandSpec[] = [
     placement: 'top-only',
     params: [],
     slots: [{ key: 'body', label: '実行内容' }],
-    description: '約1/30秒（30FPS）ごとに繰り返し実行します。前回がまだ実行中の場合、次のフレームはスキップされます。',
+    localVars: [{ id: 'dt', name: 'dt' }],
+    description: '約1/30秒（30FPS）ごとに繰り返し実行し、前フレームからの経過時間（秒）をローカル変数 _dt に渡します。',
   },
 ] as const;

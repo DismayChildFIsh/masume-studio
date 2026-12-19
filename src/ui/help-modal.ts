@@ -10,13 +10,13 @@ type HelpMainTab = "guide" | "commands" | "specs";
  *
  * 拡張ガイド:
  * 本番のサンプルへ差し替える際は、各オブジェクトの `hash` に共有URLの `#v1.xxxx` を
- * 貼り付ける（または `project` にJSONを記述する）だけで動作します。
+ * 貼り付ける（または `project` にJSONを記述する）だけで動作します（v2形式 `#v2.` / 旧 `#v1.` 対応）。
  */
 export interface SampleProjectDef {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  /** 共有URLのハッシュ（例: '#v1....'）。指定されている場合はこちらを優先して読み込みます */
+  /** 共有URLのハッシュ（例: '#v2....' / '#v1....'）。指定されている場合はこちらを優先して読み込みます */
   readonly hash?: string;
   /** 組み込みの初期サンプルデータ */
   readonly project: Project;
@@ -28,7 +28,7 @@ export const SAMPLE_PROJECTS: readonly SampleProjectDef[] = [
     title: "サンプル1：ボールを落とさないゲーム",
     description:
       "左右キーとA/Bボタンでバーを動かして、ボールを受け止めるゲーム",
-    hash: "#v1.hZZbU9tGFMe1si0sa1G2gFOLpKnaJk0fm3v73r52tDYJ5AkMNuDEXGIgvEYyyRBMahlsC4jBuU3CJBPChGTS3D_MIps85SUfoLNaxcgM0854Rnt-x3v-Z8_ZIxtEAgLRnxF9hm8RiT7jfGYDov3qYa382jYLICDa-S225gW4c71E9I3t97fq7zeEtvrL-U_638R4QoyHJLtFjI9-SIzXJFsk2Xcke7PD31bPf7Ar63auRPQc0ZfrZpYXWutm9sRuGGqebDZPNZunm80zzebZZvNcw_S3u0Kfrj3fuTvvHsKhJ_elp_alp_elZ_alZ_el5_ZSoY0Yz50a3am_NLbf3Pj8riqItHTGFjHuoW85ABTuYKsSqZtZom_Ys6u1SpWdamf9qb2xAlsjmlmUUEqji7KELjmLJQlddhYrEko7i4qERpzFmoRGNY4D0BvMByRZuSr0hQJo0fJHOkPx9PhwvD852fvnohWKLFrFALKaHX9ZVihiUUel2fFHxQpFKlaxnRO4QxxUk0lQkJWkOOj7jvuZa-cklDQPB4egOjREHUNBC0hoqECdvIhAZ7CfF1vZ4xvQGRzgRcgeMvjFD2g13OtXf_TWzpWCUMUJoMkKFk0Q5mQFBy0Q5iSUwFCNWnxCVqKhAlCDUQnFsKzEHCPGAZHtr5U2feFaeZPoFtFnvBf7KL39N3MNm-hPiG4QI8eaUS89tvOvjtKx-L8v7eZcy-frxbd-CWkJWrSJsXQq0TuYSqe1KlS1BFjaSzkOtPTYbx7V1pdpFBa1dvtFrbzZ8iPUeBz9AWogJitYMIGsRIV-IKGrfdSOOfaAY0MVYxD9qUPDgFODGgcElplPcEeG3UhYq1yzHzxi7GCrEravrxP9IT2ImSXGAkufl5BWQKLFHwlqUNU0UOAaAT1JOt9tdZLkoBrVfAtQja3yUVnRQgsAqrEYX5BQVxyq5xd9tIHB8z4JdfXRA12AKr7AY6h2W7zjivJQ7e4GlHTzUaj2rPFYVnrEGJBQT0xWuoQ-ANXuKt_9_WGtuwfsZhR0j3jESWveXjPqt18Q_cn2P3NEnydGzr69VitttrOsP90x6sbri6zibMszO79l35qzZ284zZ0hRo7ouc_vqu5U1uaWiDG387FIdItJNZXxa_taLjba2OZejuJbO5vfubtef_CmRVY0oQD8kc7WgVRmIJ10-p9MYFouYYE6AvHx8XSSgUUKpMlMKj46lE72To0zXKTYPzEZzzC7RO2WRCo-Mjbqhio7oQYyYxMTDFgUwOFkPDPZ0OR8bvH2Jk_Hr40YT0n2PslmSVa3Zx_YGyuB_a8iD9Uup38JoYuXUHTgGOe5mNRrgl1v_zHuaIcW9bTO_x-3k_Vm3X72wf5YIfoyMXLe4d19aXo32fmy_cHyQRWXfZozE4VwEAMAvdMK9k7BIeb9OuDrLBsWy-1bGA2PsUaFUWqcdSiMLl1hTQmjyxnWjjBKT7AuhNHIJCt_GI1O8c0pcLuXxPu2d8UkNIyZmIRSmIlJ6BJmYhK6jJmYhNKYiUloBDMxCY1ijnfr65bXo8aOtkdtrKE23lC70lDLNNQmGmqTDbUpjxoLTtUONH7j7Lk79Q3akelpUICqNh1YoVtN513PceCAffM50e8Tvbr9fpkYc02b2eiEAmjVDKA1M4CqJg3h_3K8Q1sFHFTxdOALVDXsXzneoa05BAdWjnfgKg3OC7XSpv3UOlDbyBFjrhGWvsOYhwkA-ZAmOrMZHJ0a6U9men_FpgMXvPCECxe98KQLi154yoUlLzztwrIXnnGh5YVnXbjkhedcuOyFv1GoaOKKF_6OzcbRv843d1BUwt7_bMS45wy4xUN1cJAvyMqgZAIJDRb-BQ",
+    hash: "#v2.hVbtbhNHFL0zs3vvznrjLC5BDorCFkVCVX_Bf0q_aKHtA7Rvw64DBDvUtIqTBlLCRwRWEUlEQDQkwMNMxg6_eIXqzqyNS4IiWau7Z-983HPO3LEaC9HkGyaflaRNPut-c6G2Lx_1FrftrT9EqG17y8cSk_2rHZOv772-2X-9jrX-i_l3-e-meGKKR6axZYq3QWKKbdNYMI1d07hxHGv99hu70rWtjslbJl_u32pgzRTP3Pd7_RfF3qtr73dXUfOwYssUD04k_VuN4RpwouZf3115tn9_3u8DQu3BXmezWoUJEPLUGCYCEjv3d29ltRwaTk2SiEHKcynGMoM0IyChQUkXgZYqOFYnkAScQXBKYyLOpVhBpURlahKjGBDiMFWoqkG9Ahc4qNT5qaIwVVUPX-KgUueng-se_oqDSp2fKjoNCF9DmmGIIW9hahLDWCGqb-EnOA3jKYbymwgpzZCQygyKA0zEeIokOU3qJBAXIpRSJ2IQhBwoqRMYBFL8HAg4PyZKtfqPd2yrI0D7oNfZVDDRW9w0-ZLJZ0cVhRnW_UZrCJj8ickLU7Q83_3OP7b9EmbYEUdmRWlGAgMNBE4IJcWMj6SqihkuOSCRZiRVogUGU5Mk40CKixGxQIqEFswCqRJVH0rqtdv9hR0QQL_aV4973WUIxlMCDJj3CoGaZol5cZUOIR5e-ubO897ipoAJfi3W2LqN66bRMMWGKbYVYEkHln5LeitX7NrjEqVfEjaNIPlDQiBIlT4TrgJAyYpF6GsFUgNclTjzwj4k-WPKjrwYEZzXYsJe7Zr8ERPIu_rT1yicKb_jlDFR6y1uvt-9XRbhv3-iCD0sYtqlz9u7Rf_Oc5M_2fu3afJ5U7Tsnbu9ziZ8Vh6we0W_2P6tpNMP2rDtLXuzaeeuOYlnTdEyeev97irUyz00_zJFc__tgsmXyuU-4mqgDw1mPn5wr1-ehWqakSZg35fsMk2SNB9SdoM6qQWxGyAOlBTOIIoNMp5SgPweKtSStHcYhcp9AC8ROs5RC2c4UlUthpmS3UZEGvxHIl4pzShSUzxgapKiWBGrR5ETO-C24Cea1oLo-zoBEUWsUHkEFnZso71_v9tfe6WgdrDkQ4gBctWBFOzYMRqUC8ojZ0aQwCHpCIIOyUaQyCHHRpDYIbURJHHINCO8eVM8NY2HvMlGbufW7PrtT9krOOKMeP907cYb-3bF5MumaP2v0YRHnSEWIODGwN0DgxgoYKklqssHD5ZPlr7VjCbLy3CJzxhXN7DsyDZte9G-WRKHCSQ_KuhQ2wqIe3M7pmjaK2tnA2dYKO8XoRItnY2Ev3NmIhIfDOJn3e8-teu35Sc4HlIM4os630-jE3jWj5qg1MZNUCknGB9etbZ5r7--BALG7Y1nJn9o8tW918umaIJKM9SoB3clah2o4wN7uttFj8zjfS4pUyelmpZjmZqWqBVyUxv9O2CKB85bSzLNEBF9f0eMQ9cyUbFMn4_2uMH90vWFDPQ6vFz5sScPAOpMnQQzeaZOkgmZcUfoPw",
     project: {} as Project,
   },
   {
@@ -36,15 +36,15 @@ export const SAMPLE_PROJECTS: readonly SampleProjectDef[] = [
     title: "サンプル2：15パズル",
     description:
       "盤面をタップしたり十字キーでパネルを動かし、アルファベットを順番通りに並べるゲーム。",
-    hash: "#v1.dZddVxvHGcd3VtLuil2WMWFBa1J3sdPEtDfxa5LLNHXrtk68LxLGVzbG-BUD5cW41I4tKU0x2JVWSAiQQCQlhNSx7FNODpjY5raX-Q7LSjg3uckH6JkZrdgV7jkc5v_8Zl_--8zMMyNwwM9a8QUr9uwQ7ajDfkcdYRx1lHPUsTpHHRcc9Z7oqPehoz5o9HOVJ7_bVJWHmqvycKgqj-ytyqNvVuWxfVV5XPE3lL_ZKM--sKJFwpTAnkqnFS122htfl1ZmGTc76zDGij6xop_RbNCKfob_xgO-rfUJGv2f9Ad89toyE_DZiVUuIFmxNSv-Lyset-IZK_7Izi2UMk__C5gg7nhuxVdZwYptWrElKz5uxR8FGmvu2Fp_TAcEK5614t9asaWt9cf-AFP-Lra18TnDNJa__t6ezFixR1Zs2YqvWvFxprH83YNX0X96WGvNQ3c6Y5tMq33_oZ1bqLmkNP3MTppvtPqAyFBvUqI8xnwa8If21nX1DlzputAzfO6jTMETn5r2xiey3vjDGW-szxbQU__Geaia8l4VmfLGRtobn6xx8WHNW0_P1rx1zhv_No9d3Pb9hhKUlraWNmCKcktb3V8BD8fuoK47kueGsLngfWHKG6tTNXGm5vppb_xJ1hufmPHGp2a98emcN9bzNe-rGYZITUKMmmE4iRPEdQ0O9o-eGxnIeaJ8IQjzHjJfYEPzBSnvd8OFAhtaKPzoee7HyaTXt-mNO1Le-MQUigPd_b39fenkO_BuBoe9_d3Xc8l3YIuSBwC8BRvfoIMiOMDdpIMN4AA3QgchOMDdooN7wAFulA4KAE8qsI-ig_VV3VwvC_a9JSuWshPT9sssFGWVMYHEnUciBSSuC4kpIHEXkEgDietGIgMk7iIS00DiepDIAom7hMQMkLjLSMwCibuCxByQuKtI5IDEXUMiDyTuOhLzQOJ6kVgAEncDiQKQuD4kFoHE9QPAlDP_thNrLqvbK4_t4lzFKg_Pa8QrD7s0YpaHFzTilofdGrHLw4sa8cvDHo0Y5uEljTjm4WWNWObhFY145uFVjZjm4TWNuObhdY3Y5mGvRnzz8IZGjPOwTyPOedivUXTFus--t4TsN5CiacVSpUSinP6-kXyBdxVoOvka72IkdMpLPyI07aW_IzTjpScInfbS3xOa9dI_EDrjpScJnfXSPxI656V_IjTnpX8mNO-lpwid99KPCV3w0k8ILXjpaUIXvVTV9LqQpqdEeYy9DX4BNZ3yoZFgK5sYW9m48MiUc0uv5r-sjoyfh5EUD9W_8FAbhMFFRlB0HZiyoAOjNWSomqCEI4G02Bpmhmh0naBoGpgCgqKqYEpQIhFgUhRT-yrXfGgsTcxYsYntzbQVnbWikz89L7S5UNYeX7KLc-X0intLaq6XpcocihZLC4vltTnit0VQdJU2BcXQgImy0N0_2Ncz2Hu1r0c3iHd_aG9wpO_iLui5lA3phpT3C4ph0LV31PbtvnGbRk_ddWMQktftvov0GMYud-hxP1J0bf5o0AnONgdlAa-iTXxOGGfwXgQkiodjt3nYn-ThwGKDPMbeAU2c-Ws0vO3kOGAnnmzHX5ANvFrxDm6tT2ytT9pry3ZitV3goTrEQ22Ih_oQD40hUR7gURlRh0V5oA4te21YUMIDKNnhcCAtymEmCXioY7oTG8OSomq64acC0tb6hBV95Pbw0_OCtLU--Rpqry2_jiZWd9NgdY4018uNlSr-96-s2INSbtOKjvtlQQXaXjig7YUqyopKOcUUBF_du_cquknubXWnwIquuB_C8bBj-Jd-v6aHDbTIRoAoa8wQLSiRATrNw44hRG8CUdYrFFTpKEDZqFxrOvQWEGXDubZCO5ghoHARiesAgCEDxIRw2tbdH03WSQhn7nUd2P5rO1BWX9NRSYfk_uJqftFEs4sPSuNJkug9onyeNYFEiXIXm8LtBXYKt91sGrcX2Qxue9hp3F5is7i9zM7g9go7i9ur7Bxur7E53F5n87jtZedxe4NdwG0fW8ATu3-Rh2OfNtfL-9wHXrfr0tTDrRd5vK_f8bWhgcfjBATl7l1g7qcoJ6_A87FWtEAygbcntKTiVjxLEsWLeBFJ1K-aVA3oaIQT2JXODACJelvQaSP8tjBARzrQiEaA2BrmOmhBOROmO3jYeRPJDjrMw84RNBE6gNhqcBFEDTrCw85bSEZog4edozB4BrQJnYAS5TN15o5tuq7qqnNHnmVdZvEQwmpMCmRnLThbV_5mo9K3I88KlUmBf39UUoTzXL07OmnF7pOXVIuGgAo9nUJVn06JshpMAolLiLLmCLUuXyFEtDdpU0Bvb1KnAK6FvrSghHWkw2FgSlwY_J8P9QW3XmS2v3hQzhWRssez5VyxMm3R0q0YwyZJkayaZLBJU1A0NZBGGwT5T-vIgD8tQU2nnYJAKiueA8-s2KoV-3L7i5Xy0kZ9e5Mq_dAA9IMhXUsKiqEGpB8a8G5ntjcZP-90GIGfq3jOjecIPhgytCRFB6svqLfXlsuPnlRKPM2UMk_tx9mGUnHSik1Ur0KnPtJDDNWhEpJEOz3XN3LjQs_guXfJ7m-62SHXKcphh11nKIcdcZ2gHHbUdX5y2DHX6clhx11nJ4e95zo5Oex917nJYR84hxGUdrRDKfb9_1ixiXIxe9B-mihlnpZjz-zxf1ixidLDFSu63O7HA6i5BlCTOB3QjL22vP1yg7ETq9svN4DPznzeHCRLGf10Xiytf2sX5-gmzmxApYEWlBalRQFmE2eS4fb8uKUbZJUZZupDmpkW5Zb9lXJ_E-yhcHgThyNOOIrDW054C4ejYA_VJmhA5WHLfo2iaOfHeDRbrTaVhfY_",
+    hash: "#v2.tZfNc1RFEMCnp-dNv_fydvexAm5ga32HLSt486wRAoQvUSgUK1uWNz148eyR3UVdSDAIhBQEQSTyUUjAClTCZ67-H7NvNzn5L1gz83YzJIs3q1IvPb_u-Uj3dPcE3_K2qOZ11Xj6vqovTKTP7nTuXpEuq_WYVPWHqn6aU6Dqp81Py8P28lmuv5PCw3TptvQwnV70vW2qsaSat1SzqZozqnk_nbvemXn0N8jAKF6o5iJFqrGiGvOq2VLN-15xw4z28gPuRao5q5p_qsZ8e_mB8GT3SaP97Ecpi907z9PJGdW4rxq3VXNRNVsy6j6ZWqv_3LnSWLt8Ue7csNy6aWNF7kzPnEvnrm8w6Vx-mp7_5V3ZnZtf-_V3IXJsOwN4J4c-A-_b777-5nuomSEw2bn8U_pgtocnRJwQEAs4-kaCgBHvScjfS2SRGHEC9IBlB-3eudCZeRRJtoeVh2UQMpmDfAlDrIC37-j42ImMhpoKrMDQ8ZOfHUrGkmMnkr2ZbgiPsDiRsYz1NuVhGYdC-lCIZSCjzCYK40QWZCFgPs-XkGMZos_HjifHxz4dP5ocO5EvYYQVEHp1URpiJ3E7VqxQwkoY668d7sCKX9JfvCYsKRtSxgo-hnyJcxCfHPtiXOtq6PNcgjGXefQ1GMHtvBgTk_lcghUuC-gDwKHYZz7wIOJw0JceDyLUguBBJLRAPIg8LUgeRAz6LtnLeBCBOx7NQcFeWtW40Jme7l56jgzTU_OMslvNKLvKjBXLw8RChhz00T4gIJ4RYciHDpGGjDrEN-Qjh4SG7HZIZMgeh-QNGXNIbMhehxQN2eeQrYbsd8h2Q8YdUjLkgEN2GHLQIWVDDjmkYshhhySGHNFkqKS_KIyDQQ7BWKzBaAAFmx59J7-WILh6c8oA7KUIgwkGtZ46bc3KkYTApINOGk4i4CiNxAMmWZwQmkSSRsKASdhtDkM4moNtWYjrC53rv3WXrtoz8M0x5nZj9rZZmgWA3Cxo8lH_mV_pFXv7WvTlZmSs_JL-4jWRHQkc8zfo3HmrPFvTnRfGzmbupL7C_PGbd3oMowFE5pqvmELawl6iQ5WZzB_S9QYlSj6ag122VKbTD1ebL22JU40L6fTl9NXsSHv5bHt5Ml26nU4v7mKSbWsvn1X1--6Uf17c0HhyEE6Xbg_E04sDMHXvPeteeTnRE2ri_9wuLOhawwsxgfly80XJPxacBHnlYfJCxsGYoR2hBGOvhyJT8t7IKlFiNSHWv4_F9NS8ducPf6jGVGduRdVbnFH68NXqXzcnekINWbB26tRafaV76e5mPzChz4QkRhLisqgbiWkYgpBs6wBiOpQ73XCp-l13V9OTdHADVjJeXXYdouqT2lUl49iBGrPiYI32-iDNNnf__4jzZn8A6zXw-qyq37Dr6Yh5EvcJYbwrCLVbJJH-5VNgi5QUUB4mCJnkOq0CIp09ZmpWxqSnLbhrwTZYSLAxtRY-yU1rkLZA18Jdw9MK2B_rY1V98nRGpgtTndb5tDWfLlwdXBM5izoPbq3euZVVxtcfEaY2DnhG4Pozot-Q7NlQYvawQLItP1dl2R1ihMYJQABV3Rsr7kvKDVzn4rn2y2v96wOvh7UfnX7vjXA8IgbUDwPEiczLvD7gAduFdWFqquasjTFnYZ9MOHKNWNwf2LI-sYnUWNi996ynXZdrLMpupHlY9k7f7zpR1rh0TTy8VScs1xlrLwZqn2Q-1OJIQr4sZnpfJ36VrZcJHjISUN5JGHLy9HWQus6TV4iJZAa8AAgNEHZh8vQUHnIS1oIHQMJYkAUiAOIGyHcCkjAeEYE-lgwFbvJqdd0x9UnVOGO7sO11_Xr-RldzFrRfzqzenOrOLRgxbc125xayJjkU65Kme6TILhvozk8sRA7VGAFtsN0RCwWWXOX6MGvhiLIY6y5mmhxkY068qim3N-W1Bzjjg-pCP7a8YnMT5ZYSAXL0y8Nyi1sSPEhYxrweE-tM9hits_49lpCw8YgASDfRLQS6utsKZr1sXcxY5jQ-MMc3_mugs5r3Xzzc7qXdqB8l1l3_Ag",
     project: {} as Project,
   },
   {
     id: "sample-save-sheep",
-    title: "サンプル2：羊を守れ",
+    title: "サンプル3：羊を守れ",
     description:
       "牧羊犬となり車から羊を守るゲーム。十字キーで移動、Aで吠える。",
-    hash: "#v1.bZZZVxtHFse7Sq2GVjei4tBUN3gm7RUvWVjEls2JlyROHNxqIVvEDiAQMdiAiME22Q0en3DEZJDMIjabZM4cOyfj2GQ8noxNzHyFeZx3jSR4yleYc7u62yJnXtD__m5V17-q7m0adfJ8PnE3QqyfNsKL-cTdbDKVGfsGC9ty9yYz44ncajr_8B-5hfHNuWlhWzb5bWZsws4wVsRYxBFtgpgZf5QZf5AZ_zMvs6H59URudrVakPMP_7g59ic2ky_dWEtsXv8m_-Te5tz05uLMKC9srMHAMsHbN3xsMMYLJ_LriUgA26Ket0WDYIvGYls0-WzRLPNFlqip9jmqpthRtYKj6nhHBbCjnOfHAsgW9Y5ocESjbSbW5Ihme36spho5qsZVta6qc1XAVfWYF0xrj9ttUV9hiwbVFo3ltmgqs0XzNr7IZHssc1RNuaNqVUfVVTgqsN1RzvNjAXvpmOMh1uCIRkc0OQL2aLI9uqrGVbWuqnNVwFX1mPdurCUiNcj6bavRBXFjLTE81NMTq2GpWjtVW5CqZak6O1VXkKpjqYCdChSkAixVb6fqC1L1LNVgpxoKUg0s1WinGgtSjSzVZKeaClJNLNVsp5oLUs1WKUegIgRrz9W64HM3Xe0VMmP3M2N_wF5P9ufbiPdkpx5gqx-yjx5kb369eXUl-_j2q3xpPnG3sAFHn9Ww6Ed-rVtKIr8WLZ5Bsh6N4hQWS59SccWiKIVFwij2V3YKK0ginfMI5DzINPJrnUIaZFLjsPhMwdikPaDSHjBvjbWmrWhcuajJwz0j7svCHddFzyJnKdDw90MsyqiCKy_RBPaCYMvI_sougX6IZL2nE6WsH5ySyEdRicQWK9Vo17SsG1GcqlSNrhsg0VOJb4BMWZRJjkN8fj3RVl6iFQ3EL_fk1xNCVVmngUOcXwsJU0jhZL3V9ARlPRxCrdvlMArv0zuNcJDzoDaBbUPM31nLTs5ufj3l4QfjVyJy5tpCZvx-5tpE5tpffSyZvT4RKS_RxO7-6MAQNBQcl5TGfs0QU0giRsqvGcVzoOYsuABywa8ZPjgU45ZSbCBUFMk-vpP7foHzIPQ762hyS3_Pza1Kfq1foGd8XjKd5tUKX7R_qDfa1TPScWw67VOn09Nekt6aaEmnfWoaEktbE0eX0j51KT39LCfrfX0o5ddixUkk67EYTvm1bkt3d2M4xD6vche8Ckks67SdtsMI2i7CLmj7HBvxH94Zcf48XvRr5yWokfOp33PPcTrHcUgciMfyD5O5W8vOJWysJRARL3j3y4YnaIb8mlm8gmXdMFDqGbiOPm_Ir7UKSUHWTROlDuiGM8oj6-fOoV5nbFVZ0MRhzq-Fi6eQXwsKYc8-PWhO0bOy3tsLbnstN_30DJRpEJpAMLFEummHrNMO2oHusWdxnCDkZ3_ITv2MIqhN2Ly6khmblTev_i0zPpYZn_z1lxUfXCq7HbjnjbXExvc_5p_ck6xjOO_XjKIkUjiJnJoi4gXPfrnVw5mcv9KUoOvCYQRVcKpV1ltb4dDDvgtI4Q7yKFiimpNJWT9N2_GsrEdoO5otUUOnIwf0U0EzxHGiz13rkGMu-_g2bolvYzT3z4nM2L-yU6u52VVvbvmHlrg40DfIRokD0VGmrGKamsrPrBUJnESMGSIue6vKkgYOmjvUoGFWla24mh3KTrUz2rWLYxXCqxVSzyiUd3SkLz7Y89FujoMegfaKiPn1BOsVOBv4r26t5IHSgB7j1QrvcG9Pz5AR9GumQM-iYmJAi0XcJuOsmYm79kxerfDE4ue2jGflKf7fmfCBYM2EyuJZZcGyRd3Rix0j8aGgKZKg6Vy2p-Cyy0WtOHycTRZdo8nkHrU3tbildUJzyS3xkfTW-OT81thc2BofW4TY2x3vjw8uJfeo55aVf5eWl2iludnV7NW_ZCfSzAWWSMgo1UxfqgheS15T1ltDOAylw5t71dZgUiKhMDQHvyjrwSBKcR4RnvFjOjuRLtqcm8zemYyI7Df33ZhHYF9bAhsj_PfJQmY8UV6iyQywVSUvCZpWL8NdFw9eGujqudhRzViqkNUwdqOQ1TI2XcjqGJspZAHGZgtZPWNzhayBsXQha2RsvpA1MbZQyJqDJuexN4sinl9_eQQlIp_rGYHKvHY9--1P2F9pSGkZ3hkzSCEDn4CaRQoZ_BTUHFJI_DNQaaSQoc9BzSOFfPwFqAWkkItfglpEChn-CtQSUsgI1UEuI4VcojtA3kQKuUx3gryFFHKF7gK5ghQySne7q9M9tMZZn-6ltY4DWkXrHA90Hw04Luh-Wu_4oAdog-OEHqSNjhf6PG1yzNAXaLPjhr5IX3bs0JfoK44fWk1fVcgUPYtxUfb--sZP30VQm3VswwXHhgqODUtkwJTIJyHLOpbIoCmRT61oDkskbkrkMytKY4kMmRL53IrmsUQ-NiXyhRUtYIlcNCXypRUtYokMmxL5yoqWsERGTIlQ3QqXsUQuQbjDCm9iiVyGcKcV3sISuQLhLitcwRIZhXB3yHVL9wCocf3SvRDXuo5pFcR1rme6D-KA65ruh7je9U0PQNzgOqcHIW50vdPnIW5yzdMXIG523dMXIX7ZtU9fgvgV1z-thvjVEMc_vREUKXjpQUXDe8-6Gh9rXUWlr9HX6SHWtIpK36Bv0sOsXRWVHqFH6THWqIpK36Jv03dYiyoqPU7fpe-x5lRUeoK-T1tYWyoqPUkNGmQNqajUpCHaylpRUWmYnqKnWRMqKo3QNvqBB9kvWKeCfmPTIxH6WlAi9HXY4qGQ5RbgGwDfBHjYgjcAHgF4FOAxC04DfAvg2wDfseAMwOMA3wX4ngVnAZ4A-D7AFgvOATwJ0AAYtGAaoAkwBLDVgvMAwwBPATxtwQWAEYBtAD8IcfxvPh2yj28713O4Pzp44Uj0YsQjkRA9U6qFBHrGU6IayRWJhJLsSyHoMTkOHg2fJiF6ZhvH3urwScjxaBS3xHF3xNsfjw8d-h8",
+    hash: "#v2.nRZdbxxX9dx77pyzM571Xm8dZzZe7C2yFEXCEtlnGwOl0JaPIBDq7jt9QCIKDwj10btpiNkQbNTYEWlLUhQ5oXKdJWkIzSbu3-B9NPvx1L-Azr0zq03KA-Jl7vmee74vLhsz6h21rDva1oSj3lG29-e0c11TdXh8Le32hv2bo8f_HP6lOzl4n6rZ3p20s5NzPI09rVUAbQrT7udp91Ha_ZuJvejopDfc73-T4tHjP046f_KapjIe9CZXro-eH08O3p_cuvGuofFABBcpSbsP08vP0st30u4nDthLLz_78tntgNLOg7Tzng4we3KoDGa7j7SzlH3-KPvo6mT7dvb0cMNURr2j2au_u8TZk8PRSa8FBdSGpdhD3mVh7D4qRBzkRBxUiJjxQPhytGFJ_ivOXr7h7vgHqEINlFotY4Kg2qBaQLlmyTYYGEPAUtPSKwxNS0sMCwkr1Bg3LVVZOayK9aalU6xWQzS4kLDWqOvLrCPQqmJZ07w_KvVlNkJsWlpkd5xmrcNYq3qNMArcqSKNJWUbpEiFCoWPL_IRVwo-OL4p-Lq-TBABrqiKJUCrctx6fF7kBJ93uN4CHcbBS8p6Krs8Iyu2arO2VrZgM1TVUe8o7Rz7mI3vf5od33pBT3yfvZOPBWmq6DAG9W3YLCvydQgKjEthcZ-4vkw6AqqIswGBOFuACnXFEpEYM7h4ISFFGkly5qN2IWEgjSanwFcoCk1O0VOZKQWV-o672vCDz4YHfVAQXrz0y9HjveFfP4S4XqM4AipHgUXCeZPMwZYAc4l8kQKL8578hgBziXwdecmTvyXAXCJfpK-DbVBIodyxXiMTaeelISN-uFh4ChIKxd02DA0e6XqNJWHaNsiSzcVthBhLXCzGU9l_mxnZiKJQ4WK9RpHUVMVShPq78BN4Db4nXvPFS797ZzzoQUkaQrWBJtu3084-xJPth2m3k3avffnsNtBk_0na2Vc8POhLlxVAW8UeyLWCdcuGktWQTXBWApxw6WzCimru1HSGpdlQLsrSOBiBFopil7hziUiyqtdYemNFXGDiEKjUgKblQHqTiVXTMrP-kWXgvFgZfMcAK6kXpAXboAVaCAE38KuqFUsJBxVLNaaKpTPMm2UVjge98f1PR8-PgSGaIlszscmeHkLVk4f_2kk7X2S7_eF-H-Lhh9tZfzeXcNjdezkWFbmhyKVGabUGPlL1GpvI0JxagzeMclNGYyiJD1yWRZXIhoDRQsLIAdMPE1asGTdDRcPd3dGNARG8Ca8nBNIZ34eisqT83qaA6AeSadkfXhwLd_LxByiS5EMpo4zmVVhE1lVk5LA8QN4ITK340gC9LnNPUq9NnnrMU-_snxYTuaFQlX7xprcTCI-1LjfQaCqhmU8w1ir4-WsXfva68Nq4JMwVTYylzbKyo78_lQE06LWy3YPs5CZoYE9rQfDrS5d-s6UgGu4M0m4v2757HiuWFZVXpKKAyjK0QeOKUPVGmRJQ5le_feeiWx7Kdw5r7ZVehbUSy-yLsyv3ZVG6K-u3EqrSK7T4VkKnaIlOu-gWXFTcmly5nu3cVNzOgdhHOsdeCBkyrJYZX86JdI9hYD6bcMDKncSa2YWLDQf1GlORKsNBUb1fPM96d_ClggVsSrnLXqtJA9AZ1i6UJ73xxx-NPulkVw9He78_r8HvUL9CQdWXGaIAY_Xjb0jevNfoj4LmIoDTQLxssxnM2lSR7PA8DgIXEapM97gnmOnIKQ8P-jNKOVroVT06q4r_h8q6zAe9WuYA3WZq5ftpNh0ha47PJhwxunOODcf1GoeRYjButoRutkRNyyWea0C9xlGkWP1X5poklFlKujJ9iWU7d7PjW6Ah9K8fmSyhf-UIaNYtA1XXpThP2QaVGELfpqV8usdU3iy7yI7uDbJr--dxtqpCT5xc3QWQGaNZhZr9YyDAefXTDQbWeZo1xgIuFlSf6CrWBTz9wl-aDJw9OBn_4-P2zD_-52RDueWn5-jBe9kHD3P07r0c1SoaHvQLQ5XhQX9WWW-EjKr-Nde47B8WLcrzJasl5FCCdMZBMkDPJcLh8Jy0WIn0mmXNxn__Aw",
     project: {} as Project,
   },
 ];
@@ -57,9 +57,10 @@ const MAIN_TABS: readonly { id: HelpMainTab; label: string }[] = [
 
 const CATEGORY_ORDER: readonly { id: CommandCategory; label: string }[] = [
   { id: "event", label: "イベント (4種)" },
-  { id: "sprite", label: "スプライト (8種)" },
-  { id: "calc", label: "計算 (3種)" },
-  { id: "control", label: "制御 (8種)" },
+  { id: "sprite", label: "画像 (11種)" },
+  { id: "calc", label: "計算 (13種)" },
+  { id: "array", label: "配列 (24種)" },
+  { id: "control", label: "制御 (9種)" },
   { id: "original", label: "オリジナル (1種)" },
 ];
 
@@ -308,18 +309,54 @@ export class HelpModal {
     );
     tipsSec.append(
       this.helpCard(
-        this.hl("変数："),
+        this.hl("変数（数値・配列）："),
         this.hl("変数"),
-        " タブからグローバル変数の追加や初期値の設定ができます。",
+        " タブから数値・1次元配列・2次元配列を追加できます。配列は開始時に指定した",
+        this.hl("要素数 / 行数・列数"),
+        "分の 0 で初期化されます。配列同士の代入は値コピーです。",
       ),
       this.helpCard(
-        this.hl("定義（サブルーチン）："),
-        this.hl("定義"),
-        " コマンドで処理をサブルーチン化でき、作成した処理は ",
-        this.hl("オリジナルコマンド"),
-        " として配置できます。他のコマンドとは異なり、操作バーの ",
+        this.hl("オリジナル画像："),
+        this.hl("画像"),
+        " タブの＋ボタンから8×8のドット絵を作成できます。追加した画像は「画像」カテゴリの",
+        this.hl("オリジナル"),
+        "から選んで表示できます。",
+      ),
+      this.helpCard(
+        this.hl("ローカル変数・定義："),
+        "イベント・条件分岐・繰り返しなどのコマンドは、操作バーの ",
         this.hl("⚙️ 設定"),
-        " から引数・ローカル変数・戻り値を設定します。",
+        " からローカル変数を定義できます（",
+        this.hl("繰り返し"),
+        " は条件式の左辺・右辺でも使用可能）。",
+        this.hl("定義"),
+        " コマンドでは引数・ローカル変数・",
+        this.hl("戻り値（名前・型付き）"),
+        " を設定でき、作成した処理は ",
+        this.hl("オリジナル"),
+        " コマンドとして配置できます。",
+      ),
+      this.helpCard(
+        this.hl("回数繰り返し・forEachの添字："),
+        "二重ループでもそれぞれ別の変数として扱えます。区別しにくい場合は ",
+        this.hl("⚙️ 設定"),
+        " から ",
+        this.hl("_添字"),
+        " や ",
+        this.hl("_要素"),
+        " の名前を変更できます。",
+      ),
+      this.helpCard(
+        this.hl("変数ウォッチ（プレイ画面）："),
+        "プレイ画面ヘッダーの ",
+        this.hl("👁"),
+        " からゲームを止めずに変数の現在値（配列の中身・表表示を含む）を確認できます。選択した変数は左上にフロート表示され、タイトルバーで",
+        this.hl("移動"),
+        "、右下の ",
+        this.hl("◢"),
+        " で",
+        this.hl("リサイズ"),
+        "でき、はみ出した場合はスクロールできます。",
       ),
       this.helpCard(
         this.hl("行操作："),
@@ -537,7 +574,16 @@ export class HelpModal {
         " で停止します。",
       ),
       this.helpCard(
-        "URL共有のデータ上限は ",
+        "配列の範囲外アクセスや空配列への pop / shift は、",
+        this.hlWarn("実行エラー"),
+        "として停止し、該当コマンドへジャンプできます。",
+      ),
+      this.helpCard(
+        "URL共有（v2形式 ",
+        this.hlMono("#v2."),
+        "・旧 ",
+        this.hlMono("#v1."),
+        " 復元対応）のデータ上限は ",
         this.hlMono("3,000 B"),
         " です（超過時は ",
         this.hl("保存（project.json）"),

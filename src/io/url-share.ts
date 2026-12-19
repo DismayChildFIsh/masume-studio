@@ -6,18 +6,24 @@ import type {
   CommandNode,
   CommandSlots,
   ComparisonSymbol,
+  CustomSprite,
   GamepadButton,
   OperatorSymbol,
   ParamDef,
   Project,
+  SortOrder,
   Variable,
+  VarType,
 } from '../domain/types.js';
+import { SpriteCatalog } from '../master/sprites/index.js';
 
 /** URLハッシュ共有の容量上限（仕様：3,000バイト） */
 export const MAX_SHARE_BYTES = 3000;
 
 const PREFIX_V1_DEFLATE = '#v1.';
 const PREFIX_V1_RAW = '#v1u.';
+const PREFIX_V2_DEFLATE = '#v2.';
+const PREFIX_V2_RAW = '#v2u.';
 
 /** 組み込みコマンド23種の固定テーブル（インデックス番号で超コンパクトに表現するため） */
 const BUILTIN_IDS: readonly BuiltinCommandId[] = [
@@ -70,6 +76,31 @@ const V1_GAMEPADS: readonly GamepadButton[] = [
   'Right',
 ];
 const V1_PRESET_SPRITES: readonly string[] = ['alien', 'smile', 'square'];
+
+const V2_VERSION = 3;
+const V2_BUILTIN_IDS: readonly BuiltinCommandId[] = [
+  'start', 'tap', 'gamepad', 'update',
+  'show', 'delete', 'clear', 'clear_rect', 'rotate', 'flip_x', 'flip_y', 'scale', 'invert', 'show_number', 'show_text',
+  'assignment', 'operation', 'random', 'floor', 'ceil', 'round', 'trunc', 'abs', 'sqrt', 'min', 'max', 'clamp', 'sign',
+  'if', 'if_button', 'loop', 'repeat', 'continue', 'break', 'end', 'wait', 'return',
+  'array_init_1d', 'array_init_2d', 'array_get_1d', 'array_get_2d', 'array_set_1d', 'array_set_2d',
+  'array_get_row', 'array_set_row', 'array_len', 'array_find_1d', 'array_find_2d', 'array_includes',
+  'array_slice', 'array_push', 'array_pop', 'array_unshift', 'array_shift', 'array_sort',
+  'array_unique', 'array_reverse', 'array_remove_at', 'array_insert_at', 'array_fill', 'for_each',
+  'define',
+];
+const V2_BUILTIN_INDEX_MAP = new Map<string, number>(
+  V2_BUILTIN_IDS.map((id, idx) => [id, idx]),
+);
+const V2_CMD_UNKNOWN = V2_BUILTIN_IDS.length;
+const V2_CMD_ORIGINAL_BASE = V2_CMD_UNKNOWN + 1;
+const V2_OPERATORS: readonly OperatorSymbol[] = ['+', '-', '*', '/', '%', '^'];
+const V2_SORT_ORDERS: readonly SortOrder[] = ['asc', 'desc'];
+const V2_BUILTIN_LOCALS: readonly string[] = ['X', 'Y', 'dt', 'it', 'item', 'index'];
+const V2_PRESET_SPRITE_IDS: readonly string[] = SpriteCatalog.getAll().map((s) => s.def.id);
+const V2_PRESET_SPRITE_MAP = new Map<string, number>(
+  V2_PRESET_SPRITE_IDS.map((id, idx) => [id, idx]),
+);
 
 /** エンコード・デコード共通の安全上限値（不完全データ生成・過大メモリ確保・DoSを防止） */
 export const MAX_VAR_COUNT = 4096;
@@ -190,6 +221,7 @@ async function decompressDeflateRaw(input: Uint8Array): Promise<Uint8Array> {
 // ============================================================================
 
 const V1_VERSION = 1;
+const V1_VERSION_WITH_SPRITES = 2;
 const V1_ARG_NULL = 0x00;
 const V1_ARG_OP_BASE = 0x01; // 0x01..0x05 (5)
 const V1_ARG_CMP_BASE = 0x06; // 0x06..0x0b (6)
@@ -205,6 +237,10 @@ const V1_ARG_STRING = 0x19;
 const V1_ARG_SPRITE_STR = 0x1a;
 const V1_ARG_SPRITE_BASE = 0x1b; // 0x1b..0x1d (3)
 const V1_ARG_FLOAT32 = 0x1e;
+const V1_ARG_OP_POW = 0x1f;
+const V1_ARG_CUSTOM_SPRITE = 0x20;
+const V1_ARG_SORT_ASC = 0x21;
+const V1_ARG_SORT_DESC = 0x22;
 const V1_ARG_PARAM_SHORT_BASE = 0x50; // 0x50..0x5f (16)
 const V1_ARG_GLOBAL_SHORT_BASE = 0x60; // 0x60..0x7f (32)
 const V1_ARG_SMALL_INT_BASE = 0x80; // 0x80..0xff (-16..111)
@@ -362,8 +398,9 @@ export function packProjectV1(project: Project): Uint8Array {
     throw new Error('Variable count exceeded');
   }
 
+  const customSprites = project.sprites ?? [];
   const w = new BinaryWriter();
-  w.writeByte(V1_VERSION);
+  w.writeByte(customSprites.length > 0 ? V1_VERSION_WITH_SPRITES : V1_VERSION);
 
   // 1. 変数一覧
   const globalIndexMap = new Map<string, number>();
@@ -392,7 +429,8 @@ export function packProjectV1(project: Project): Uint8Array {
       (v.readOnly ? 1 : 0) |
       (isPositiveZero ? 2 : 0) |
       (isSafeZigzagInt ? 4 : 0) |
-      (isFloat32 ? 8 : 0);
+      (isFloat32 ? 8 : 0) |
+      (v.varType === 'array1d' ? 16 : v.varType === 'array2d' ? 32 : 0);
     w.writeByte(flags);
     w.writeString(v.name);
     if (!isPositiveZero) {
@@ -415,6 +453,26 @@ export function packProjectV1(project: Project): Uint8Array {
   }
   w.writeVarint(defSeq);
 
+  const customSpriteIndexMap = new Map<string, number>();
+  if (customSprites.length > 0) {
+    w.writeVarint(customSprites.length);
+    for (let i = 0; i < customSprites.length; i++) {
+      const sp = customSprites[i];
+      if (!sp) continue;
+      customSpriteIndexMap.set(sp.id, i);
+      w.writeString(sp.name);
+      for (let row = 0; row < 8; row++) {
+        let byte = 0;
+        for (let col = 0; col < 8; col++) {
+          if (sp.pixels[row * 8 + col] === 1) {
+            byte |= 1 << (7 - col);
+          }
+        }
+        w.writeByte(byte);
+      }
+    }
+  }
+
   let totalNodeCount = 0;
 
   const writeArg = (
@@ -431,6 +489,10 @@ export function packProjectV1(project: Project): Uint8Array {
 
     switch (arg[0]) {
       case 'Operator': {
+        if (arg[1] === '^') {
+          w.writeByte(V1_ARG_OP_POW);
+          return;
+        }
         const idx = V1_OPERATORS.indexOf(arg[1]);
         if (idx < 0) throw new Error(`Invalid operator: ${String(arg[1])}`);
         w.writeByte(V1_ARG_OP_BASE + idx);
@@ -448,16 +510,26 @@ export function packProjectV1(project: Project): Uint8Array {
         w.writeByte(V1_ARG_GP_BASE + idx);
         return;
       }
+      case 'SortOrder': {
+        w.writeByte(arg[1] === 'desc' ? V1_ARG_SORT_DESC : V1_ARG_SORT_ASC);
+        return;
+      }
       case 'Sprite': {
         if (typeof arg[1] !== 'string') {
           throw new Error('Invalid sprite ID');
         }
-        const idx = V1_PRESET_SPRITES.indexOf(arg[1]);
-        if (idx >= 0) {
-          w.writeByte(V1_ARG_SPRITE_BASE + idx);
+        const customIdx = customSpriteIndexMap.get(arg[1]);
+        if (customIdx !== undefined) {
+          w.writeByte(V1_ARG_CUSTOM_SPRITE);
+          w.writeVarint(customIdx);
         } else {
-          w.writeByte(V1_ARG_SPRITE_STR);
-          w.writeString(arg[1]);
+          const idx = V1_PRESET_SPRITES.indexOf(arg[1]);
+          if (idx >= 0) {
+            w.writeByte(V1_ARG_SPRITE_BASE + idx);
+          } else {
+            w.writeByte(V1_ARG_SPRITE_STR);
+            w.writeString(arg[1]);
+          }
         }
         return;
       }
@@ -662,7 +734,8 @@ export function packProjectV1(project: Project): Uint8Array {
 export function unpackProjectV1(bytes: Uint8Array): Project | null {
   try {
     const r = new BinaryReader(bytes);
-    if (r.readByte() !== V1_VERSION) return null;
+    const binVer = r.readByte();
+    if (binVer !== V1_VERSION && binVer !== V1_VERSION_WITH_SPRITES) return null;
 
     // 1. 変数一覧
     const varCount = r.readVarint();
@@ -675,6 +748,8 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
       const isZero = (flags & 2) !== 0;
       const isInt = (flags & 4) !== 0;
       const isFloat32 = (flags & 8) !== 0;
+      const varType =
+        (flags & 16) !== 0 ? 'array1d' : (flags & 32) !== 0 ? 'array2d' : undefined;
       const name = r.readString();
       const initial = isZero
         ? 0
@@ -685,7 +760,7 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
             : r.readFloat64();
       const id = `v${i}_${generateId().slice(0, 4)}`;
       varIds.push(id);
-      variables.push({ id, name, initial, readOnly });
+      variables.push({ id, name, ...(varType ? { varType } : {}), initial, readOnly });
     }
 
     // 2. define ID テーブルを事前発行
@@ -695,6 +770,26 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
     for (let i = 0; i < defCount; i++) {
       defineIds.push(`d_${generateId().slice(0, 8)}`);
     }
+    const sprites: CustomSprite[] = [];
+    const customSpriteIds: string[] = [];
+    if (binVer === V1_VERSION_WITH_SPRITES) {
+      const spriteCount = r.readVarint();
+      if (spriteCount > MAX_VAR_COUNT) return null;
+      for (let i = 0; i < spriteCount; i++) {
+        const name = r.readString();
+        const pixels: number[] = [];
+        for (let row = 0; row < 8; row++) {
+          const byte = r.readByte();
+          for (let col = 0; col < 8; col++) {
+            pixels.push((byte & (1 << (7 - col))) !== 0 ? 1 : 0);
+          }
+        }
+        const id = `custom_${i}_${generateId().slice(0, 4)}`;
+        customSpriteIds.push(id);
+        sprites.push({ id, name, pixels });
+      }
+    }
+
     let topDefineCursor = 0;
     let totalNodeCount = 0;
 
@@ -763,6 +858,8 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
           return ['Number', r.readFloat32()];
         case V1_ARG_FLOAT64:
           return ['Number', r.readFloat64()];
+        case V1_ARG_OP_POW:
+          return ['Operator', '^'];
         case V1_ARG_GLOBAL_VAR: {
           const idx = r.readVarint();
           const vid = varIds[idx];
@@ -787,6 +884,16 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
           return ['String', r.readString()];
         case V1_ARG_SPRITE_STR:
           return ['Sprite', r.readString()];
+        case V1_ARG_CUSTOM_SPRITE: {
+          const idx = r.readVarint();
+          const spId = customSpriteIds[idx];
+          if (!spId) throw new Error('Custom sprite index out of bounds');
+          return ['Sprite', spId];
+        }
+        case V1_ARG_SORT_ASC:
+          return ['SortOrder', 'asc'];
+        case V1_ARG_SORT_DESC:
+          return ['SortOrder', 'desc'];
         default:
           throw new Error(`Unknown arg tag: ${tag}`);
       }
@@ -995,6 +1102,7 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
           hasBody ||
           hasElse ||
           commandId === 'if' ||
+          commandId === 'if_button' ||
           commandId === 'define' ||
           commandId === 'start' ||
           commandId === 'tap' ||
@@ -1006,7 +1114,7 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
         const slots: CommandSlots = needsSlots
           ? {
               body: finalBody ?? [],
-              ...(commandId === 'if' ? { elseBody: finalElse ?? [] } : {}),
+              ...(commandId === 'if' || commandId === 'if_button' ? { elseBody: finalElse ?? [] } : {}),
             }
           : {};
 
@@ -1030,6 +1138,7 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
     return {
       version: 1,
       variables,
+      sprites,
       commands,
     };
   } catch {
@@ -1043,17 +1152,727 @@ export function unpackProjectV1(bytes: Uint8Array): Project | null {
  * - CompressionStream('deflate-raw') 利用時は圧縮版（#v1.）と非圧縮版（#v1u.）を比較し、
  *   最終的なURLハッシュ文字列が短い方を自動選択します。
  */
+const V2_ARG_NULL = 0;
+const V2_ARG_STRING = 1;
+const V2_ARG_NUM_ZERO = 2;
+const V2_ARG_NUM_INT = 3;
+const V2_ARG_NUM_F32 = 4;
+const V2_ARG_NUM_F64 = 5;
+const V2_ARG_GLOBAL = 6;
+const V2_ARG_LOCAL = 7;
+const V2_ARG_BUILTIN_LOCAL = 8;
+const V2_ARG_OP = 9;
+const V2_ARG_CMP = 10;
+const V2_ARG_SPRITE = 11;
+const V2_ARG_GAMEPAD = 12;
+const V2_ARG_SORT = 13;
+
+function encodeVarTypeByte(vt: VarType | undefined): number {
+  return vt === 'array1d' ? 1 : vt === 'array2d' ? 2 : 0;
+}
+
+function decodeVarTypeByte(b: number): VarType | undefined {
+  return b === 1 ? 'array1d' : b === 2 ? 'array2d' : undefined;
+}
+
+export function packProjectV2(project: Project): Uint8Array {
+  if (!project || !Array.isArray(project.variables) || !Array.isArray(project.commands)) {
+    throw new Error('Invalid project structure');
+  }
+  if (project.variables.length > MAX_VAR_COUNT) {
+    throw new Error('Variable count exceeded');
+  }
+
+  const w = new BinaryWriter();
+  w.writeByte(V2_VERSION);
+
+  // 1. 変数一覧
+  const globalIndexMap = new Map<string, number>();
+  w.writeVarint(project.variables.length);
+  for (let i = 0; i < project.variables.length; i++) {
+    const v = project.variables[i];
+    if (!v || typeof v.id !== 'string' || typeof v.name !== 'string') {
+      throw new Error('Invalid variable entry');
+    }
+    if (typeof v.initial !== 'number' || !Number.isFinite(v.initial)) {
+      throw new Error('Invalid variable initial value');
+    }
+    globalIndexMap.set(v.id, i);
+
+    const isPositiveZero = Object.is(v.initial, 0);
+    const isNegativeZero = Object.is(v.initial, -0);
+    const isSafeZigzagInt =
+      Number.isInteger(v.initial) &&
+      !isNegativeZero &&
+      Math.abs(v.initial) <= MAX_ZIGZAG_ABS;
+    const isFloat32 =
+      !isPositiveZero &&
+      !isSafeZigzagInt &&
+      Object.is(Math.fround(v.initial), v.initial);
+    const flags =
+      (v.readOnly ? 1 : 0) |
+      (isPositiveZero ? 2 : 0) |
+      (isSafeZigzagInt ? 4 : 0) |
+      (isFloat32 ? 8 : 0) |
+      (v.varType === 'array1d' ? 16 : v.varType === 'array2d' ? 32 : 0);
+    w.writeByte(flags);
+    w.writeString(v.name);
+    if (!isPositiveZero) {
+      if (isSafeZigzagInt) w.writeZigzag(v.initial);
+      else if (isFloat32) w.writeFloat32(v.initial);
+      else w.writeFloat64(v.initial);
+    }
+    if (v.varType === 'array1d') {
+      w.writeVarint(Math.max(0, Math.min(10000, Math.trunc(v.initialLength ?? 0))));
+    } else if (v.varType === 'array2d') {
+      w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(v.initialRows ?? 0))));
+      w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(v.initialCols ?? 0))));
+    }
+  }
+
+  // 2. define インデックス
+  const defineIndexMap = new Map<string, number>();
+  let defSeq = 0;
+  for (const cmd of project.commands) {
+    if (cmd && cmd.commandId === 'define') {
+      defineIndexMap.set(cmd.id, defSeq++);
+    }
+  }
+  w.writeVarint(defSeq);
+
+  // 3. カスタム画像一覧
+  const customSprites = project.sprites ?? [];
+  const customSpriteIndexMap = new Map<string, number>();
+  w.writeVarint(customSprites.length);
+  for (let i = 0; i < customSprites.length; i++) {
+    const sp = customSprites[i];
+    if (!sp) continue;
+    customSpriteIndexMap.set(sp.id, i);
+    w.writeString(sp.name);
+    for (let byteIdx = 0; byteIdx < 8; byteIdx++) {
+      let b = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        if (sp.pixels[byteIdx * 8 + bit] === 1) {
+          b |= 1 << bit;
+        }
+      }
+      w.writeByte(b);
+    }
+  }
+
+  const writeParamList = (list: readonly ParamDef[]): void => {
+    if (list.length > MAX_PARAM_COUNT) throw new Error('Param count exceeded');
+    w.writeVarint(list.length);
+    for (const p of list) {
+      w.writeByte(encodeVarTypeByte(p.varType));
+      w.writeString(p.name);
+    }
+  };
+
+  const writeArgV2 = (
+    arg: ArgValue | null,
+    scopedLocalMap: ReadonlyMap<string, number>,
+  ): void => {
+    if (arg === null) {
+      w.writeByte(V2_ARG_NULL);
+      return;
+    }
+    switch (arg[0]) {
+      case 'String':
+        w.writeByte(V2_ARG_STRING);
+        w.writeString(arg[1]);
+        return;
+      case 'Number': {
+        const n = arg[1];
+        if (!Number.isFinite(n)) throw new Error('Invalid number argument');
+        if (Object.is(n, 0)) {
+          w.writeByte(V2_ARG_NUM_ZERO);
+        } else if (Number.isInteger(n) && !Object.is(n, -0) && Math.abs(n) <= MAX_ZIGZAG_ABS) {
+          w.writeByte(V2_ARG_NUM_INT);
+          w.writeZigzag(n);
+        } else if (Object.is(Math.fround(n), n)) {
+          w.writeByte(V2_ARG_NUM_F32);
+          w.writeFloat32(n);
+        } else {
+          w.writeByte(V2_ARG_NUM_F64);
+          w.writeFloat64(n);
+        }
+        return;
+      }
+      case 'Variable': {
+        const varId = arg[1];
+        const lIdx = scopedLocalMap.get(varId);
+        if (lIdx !== undefined) {
+          w.writeByte(V2_ARG_LOCAL);
+          w.writeVarint(lIdx);
+          return;
+        }
+        const gIdx = globalIndexMap.get(varId);
+        if (gIdx !== undefined) {
+          w.writeByte(V2_ARG_GLOBAL);
+          w.writeVarint(gIdx);
+          return;
+        }
+        const blIdx = V2_BUILTIN_LOCALS.indexOf(varId);
+        if (blIdx >= 0) {
+          w.writeByte(V2_ARG_BUILTIN_LOCAL);
+          w.writeByte(blIdx);
+          return;
+        }
+        throw new Error(`Unknown variable reference: ${varId}`);
+      }
+      case 'Operator': {
+        const idx = V2_OPERATORS.indexOf(arg[1]);
+        if (idx < 0) throw new Error('Invalid operator');
+        w.writeByte(V2_ARG_OP);
+        w.writeByte(idx);
+        return;
+      }
+      case 'Comparison': {
+        const idx = V1_COMPARISONS.indexOf(arg[1]);
+        if (idx < 0) throw new Error('Invalid comparison');
+        w.writeByte(V2_ARG_CMP);
+        w.writeByte(idx);
+        return;
+      }
+      case 'Sprite': {
+        w.writeByte(V2_ARG_SPRITE);
+        const pIdx = V2_PRESET_SPRITE_MAP.get(arg[1]);
+        if (pIdx !== undefined) {
+          w.writeByte(0);
+          w.writeVarint(pIdx);
+          return;
+        }
+        const cIdx = customSpriteIndexMap.get(arg[1]);
+        if (cIdx !== undefined) {
+          w.writeByte(1);
+          w.writeVarint(cIdx);
+          return;
+        }
+        w.writeByte(2);
+        w.writeString(arg[1]);
+        return;
+      }
+      case 'Gamepad': {
+        const idx = V1_GAMEPADS.indexOf(arg[1]);
+        if (idx < 0) throw new Error('Invalid gamepad');
+        w.writeByte(V2_ARG_GAMEPAD);
+        w.writeByte(idx);
+        return;
+      }
+      case 'SortOrder': {
+        const idx = V2_SORT_ORDERS.indexOf(arg[1]);
+        if (idx < 0) throw new Error('Invalid sort order');
+        w.writeByte(V2_ARG_SORT);
+        w.writeByte(idx);
+        return;
+      }
+    }
+  };
+
+  let totalNodeCount = 0;
+  const writeNodeListV2 = (
+    nodes: readonly CommandNode[],
+    scopedLocalMap: ReadonlyMap<string, number>,
+    depth: number,
+  ): void => {
+    if (depth > MAX_NEST_DEPTH) throw new Error('Nest depth exceeded');
+    w.writeVarint(nodes.length);
+    for (const node of nodes) {
+      totalNodeCount++;
+      if (totalNodeCount > MAX_CMD_COUNT) throw new Error('Total command count exceeded');
+
+      if (node.commandId.startsWith('original:')) {
+        const defId = node.commandId.slice('original:'.length);
+        const defIdx = defineIndexMap.get(defId);
+        if (defIdx === undefined) throw new Error('Unknown original command');
+        w.writeVarint(V2_CMD_ORIGINAL_BASE + defIdx);
+      } else {
+        const bIdx = V2_BUILTIN_INDEX_MAP.get(node.commandId);
+        if (bIdx !== undefined) {
+          w.writeVarint(bIdx);
+        } else {
+          w.writeVarint(V2_CMD_UNKNOWN);
+          w.writeString(node.commandId);
+        }
+      }
+
+      const hasBody = Boolean(node.slots.body && node.slots.body.length > 0);
+      const hasElse = Boolean(node.slots.elseBody && node.slots.elseBody.length > 0);
+      const defineReturns: readonly ParamDef[] =
+        node.commandId === 'define'
+          ? node.returns ??
+            Array.from(
+              { length: Math.max(0, Math.floor(node.returnCount ?? 0)) },
+              (_, idx) => ({
+                id: `r${idx}`,
+                name: `戻り値${idx + 1}`,
+                allowedTypes: ['Number', 'Variable'] as const,
+              }),
+            )
+          : [];
+      const hasExtra =
+        node.commandId === 'define'
+          ? Boolean(
+              defineReturns.length > 0 ||
+                (node.params && node.params.length > 0) ||
+                (node.localVars && node.localVars.length > 0),
+            )
+          : node.commandId.startsWith('original:')
+            ? Boolean(node.returnTargets && node.returnTargets.length > 0)
+            : Boolean(
+                (node.localVars && node.localVars.length > 0) ||
+                  (node.builtinLocalNames && Object.keys(node.builtinLocalNames).length > 0),
+              );
+
+      const totalArgs = node.arguments.length;
+      if (totalArgs > MAX_ARG_COUNT) throw new Error('Argument count exceeded');
+      const argCountField = totalArgs >= V1_ARG_COUNT_ESCAPE ? V1_ARG_COUNT_ESCAPE : totalArgs;
+      const flags =
+        (hasBody ? 1 : 0) |
+        (hasElse ? 2 : 0) |
+        (hasExtra ? 4 : 0) |
+        (argCountField << 3);
+      w.writeByte(flags);
+      if (argCountField === V1_ARG_COUNT_ESCAPE) {
+        w.writeVarint(totalArgs);
+      }
+
+      // v2では hasExtra を body/elseBody より先に書き込む
+      // loop は条件式（arguments）内で自身のローカル変数を参照できるため、arguments より先に書き込む
+      const childLocalMap =
+        node.commandId === 'define' ? new Map<string, number>() : new Map(scopedLocalMap);
+
+      if (node.commandId === 'loop' && hasExtra && node.localVars) {
+        writeParamList(node.localVars);
+        for (const lv of node.localVars) {
+          childLocalMap.set(lv.id, childLocalMap.size);
+        }
+      }
+
+      const argLocalMap = node.commandId === 'loop' ? childLocalMap : scopedLocalMap;
+      for (let i = 0; i < totalArgs; i++) {
+        writeArgV2(node.arguments[i] ?? null, argLocalMap);
+      }
+
+      if (hasExtra && node.commandId !== 'loop') {
+        if (node.commandId === 'define') {
+          const params = node.params ?? [];
+          const localVars = node.localVars ?? [];
+          writeParamList(params);
+          writeParamList(localVars);
+          writeParamList(defineReturns);
+          for (const p of params) {
+            childLocalMap.set(p.id, childLocalMap.size);
+          }
+          for (const lv of localVars) {
+            childLocalMap.set(lv.id, childLocalMap.size);
+          }
+        } else if (node.commandId.startsWith('original:') && node.returnTargets) {
+          if (node.returnTargets.length > MAX_PARAM_COUNT) {
+            throw new Error('Return targets count exceeded');
+          }
+          w.writeVarint(node.returnTargets.length);
+          for (const rt of node.returnTargets) {
+            writeArgV2(rt ?? null, scopedLocalMap);
+          }
+        } else if (node.commandId === 'repeat' || node.commandId === 'for_each') {
+          writeParamList(node.localVars ?? []);
+          const entries = Object.entries(node.builtinLocalNames ?? {}).filter(
+            ([, v]) => typeof v === 'string' && v.trim().length > 0,
+          );
+          w.writeVarint(entries.length);
+          for (const [k, v] of entries) {
+            w.writeString(k);
+            w.writeString(v);
+          }
+          for (const lv of node.localVars ?? []) {
+            childLocalMap.set(lv.id, childLocalMap.size);
+          }
+        } else if (node.localVars) {
+          writeParamList(node.localVars);
+          for (const lv of node.localVars) {
+            childLocalMap.set(lv.id, childLocalMap.size);
+          }
+        }
+      }
+
+      if (node.commandId === 'repeat') {
+        childLocalMap.set(`${node.id}::index`, childLocalMap.size);
+      } else if (node.commandId === 'for_each') {
+        childLocalMap.set(`${node.id}::item`, childLocalMap.size);
+        childLocalMap.set(`${node.id}::index`, childLocalMap.size);
+      }
+
+      if (hasBody && node.slots.body) {
+        writeNodeListV2(node.slots.body, childLocalMap, depth + 1);
+      }
+      if (hasElse && node.slots.elseBody) {
+        writeNodeListV2(node.slots.elseBody, childLocalMap, depth + 1);
+      }
+    }
+  };
+
+  writeNodeListV2(project.commands, new Map(), 0);
+  return w.toUint8Array();
+}
+
+export function unpackProjectV2(bytes: Uint8Array): Project | null {
+  try {
+    const r = new BinaryReader(bytes);
+    if (r.readByte() !== V2_VERSION) return null;
+
+    // 1. 変数一覧
+    const varCount = r.readVarint();
+    if (varCount > MAX_VAR_COUNT) return null;
+    const variables: Variable[] = [];
+    const varIds: string[] = [];
+    for (let i = 0; i < varCount; i++) {
+      const flags = r.readByte();
+      const readOnly = (flags & 1) !== 0;
+      const isZero = (flags & 2) !== 0;
+      const isInt = (flags & 4) !== 0;
+      const isFloat32 = (flags & 8) !== 0;
+      const varType: VarType | undefined =
+        (flags & 16) !== 0 ? 'array1d' : (flags & 32) !== 0 ? 'array2d' : undefined;
+      const name = r.readString();
+      const initial = isZero
+        ? 0
+        : isInt
+          ? r.readZigzag()
+          : isFloat32
+            ? r.readFloat32()
+            : r.readFloat64();
+      const initialLength = varType === 'array1d' ? r.readVarint() : undefined;
+      const initialRows = varType === 'array2d' ? r.readVarint() : undefined;
+      const initialCols = varType === 'array2d' ? r.readVarint() : undefined;
+      const id = `v${i}_${generateId().slice(0, 4)}`;
+      varIds.push(id);
+      variables.push({
+        id,
+        name,
+        ...(varType ? { varType } : {}),
+        initial,
+        ...(initialLength !== undefined ? { initialLength } : {}),
+        ...(initialRows !== undefined ? { initialRows } : {}),
+        ...(initialCols !== undefined ? { initialCols } : {}),
+        readOnly,
+      });
+    }
+
+    // 2. define ID テーブル
+    const defCount = r.readVarint();
+    if (defCount > MAX_DEFINE_COUNT) return null;
+    const defineIds: string[] = [];
+    for (let i = 0; i < defCount; i++) {
+      defineIds.push(`d_${generateId().slice(0, 8)}`);
+    }
+
+    // 3. カスタム画像一覧
+    const spCount = r.readVarint();
+    if (spCount > 256) return null;
+    const sprites: CustomSprite[] = [];
+    const customSpriteIds: string[] = [];
+    for (let i = 0; i < spCount; i++) {
+      const name = r.readString();
+      const pixels: number[] = new Array<number>(64).fill(0);
+      for (let byteIdx = 0; byteIdx < 8; byteIdx++) {
+        const b = r.readByte();
+        for (let bit = 0; bit < 8; bit++) {
+          if ((b & (1 << bit)) !== 0) {
+            pixels[byteIdx * 8 + bit] = 1;
+          }
+        }
+      }
+      const spId = `sp_${generateId().slice(0, 8)}`;
+      customSpriteIds.push(spId);
+      sprites.push({ id: spId, name, pixels });
+    }
+
+    const readParamList = (): ParamDef[] => {
+      const cnt = r.readVarint();
+      if (cnt > MAX_PARAM_COUNT) throw new Error('Param count exceeded');
+      const list: ParamDef[] = [];
+      for (let i = 0; i < cnt; i++) {
+        const varType = decodeVarTypeByte(r.readByte());
+        const name = r.readString();
+        list.push({
+          id: `lp_${generateId().slice(0, 6)}`,
+          name,
+          ...(varType ? { varType } : {}),
+          allowedTypes: ['Number', 'Variable'],
+        });
+      }
+      return list;
+    };
+
+    const readArgV2 = (scopedLocalIds: readonly string[]): ArgValue | null => {
+      const tag = r.readByte();
+      switch (tag) {
+        case V2_ARG_NULL:
+          return null;
+        case V2_ARG_STRING:
+          return ['String', r.readString()];
+        case V2_ARG_NUM_ZERO:
+          return ['Number', 0];
+        case V2_ARG_NUM_INT:
+          return ['Number', r.readZigzag()];
+        case V2_ARG_NUM_F32:
+          return ['Number', r.readFloat32()];
+        case V2_ARG_NUM_F64:
+          return ['Number', r.readFloat64()];
+        case V2_ARG_GLOBAL: {
+          const gIdx = r.readVarint();
+          const gId = varIds[gIdx];
+          if (!gId) throw new Error('Global var out of bounds');
+          return ['Variable', gId];
+        }
+        case V2_ARG_LOCAL: {
+          const lIdx = r.readVarint();
+          const lId = scopedLocalIds[lIdx];
+          if (!lId) throw new Error('Local var out of bounds');
+          return ['Variable', lId];
+        }
+        case V2_ARG_BUILTIN_LOCAL: {
+          const bIdx = r.readByte();
+          const bId = V2_BUILTIN_LOCALS[bIdx];
+          if (!bId) throw new Error('Invalid builtin local');
+          return ['Variable', bId];
+        }
+        case V2_ARG_OP: {
+          const op = V2_OPERATORS[r.readByte()];
+          if (!op) throw new Error('Invalid operator');
+          return ['Operator', op];
+        }
+        case V2_ARG_CMP: {
+          const cmp = V1_COMPARISONS[r.readByte()];
+          if (!cmp) throw new Error('Invalid comparison');
+          return ['Comparison', cmp];
+        }
+        case V2_ARG_SPRITE: {
+          const kind = r.readByte();
+          if (kind === 0) {
+            const spId = V2_PRESET_SPRITE_IDS[r.readVarint()];
+            if (!spId) throw new Error('Invalid preset sprite');
+            return ['Sprite', spId];
+          }
+          if (kind === 1) {
+            const spId = customSpriteIds[r.readVarint()];
+            if (!spId) throw new Error('Invalid custom sprite');
+            return ['Sprite', spId];
+          }
+          return ['Sprite', r.readString()];
+        }
+        case V2_ARG_GAMEPAD: {
+          const gp = V1_GAMEPADS[r.readByte()];
+          if (!gp) throw new Error('Invalid gamepad');
+          return ['Gamepad', gp];
+        }
+        case V2_ARG_SORT: {
+          const so = V2_SORT_ORDERS[r.readByte()];
+          if (!so) throw new Error('Invalid sort order');
+          return ['SortOrder', so];
+        }
+        default:
+          throw new Error(`Unknown v2 arg tag: ${tag}`);
+      }
+    };
+
+    let topDefineCursor = 0;
+    let totalNodeCount = 0;
+    const readNodeListV2 = (
+      scopedLocalIds: readonly string[],
+      isTopLevel: boolean,
+      depth: number,
+    ): CommandNode[] => {
+      if (depth > MAX_NEST_DEPTH) throw new Error('Nest depth exceeded');
+      const count = r.readVarint();
+      if (count > MAX_CMD_COUNT) throw new Error('Command count exceeded');
+      const result: CommandNode[] = [];
+
+      for (let i = 0; i < count; i++) {
+        totalNodeCount++;
+        if (totalNodeCount > MAX_CMD_COUNT) throw new Error('Total command count exceeded');
+
+        const cmdCode = r.readVarint();
+        let commandId: CommandId;
+        let nodeId = generateId();
+
+        if (cmdCode < V2_BUILTIN_IDS.length) {
+          const builtin = V2_BUILTIN_IDS[cmdCode];
+          if (!builtin) throw new Error('Invalid builtin code');
+          commandId = builtin;
+          if (isTopLevel && builtin === 'define') {
+            if (topDefineCursor >= defineIds.length) throw new Error('Define count mismatch');
+            const assigned = defineIds[topDefineCursor++];
+            if (assigned) nodeId = assigned;
+          }
+        } else if (cmdCode === V2_CMD_UNKNOWN) {
+          commandId = r.readString() as CommandId;
+        } else {
+          const defIdx = cmdCode - V2_CMD_ORIGINAL_BASE;
+          const targetDefId = defineIds[defIdx];
+          if (!targetDefId) throw new Error('Invalid define reference index');
+          commandId = `original:${targetDefId}`;
+        }
+
+        const flags = r.readByte();
+        const hasBody = (flags & 1) !== 0;
+        const hasElse = (flags & 2) !== 0;
+        const hasExtra = (flags & 4) !== 0;
+        const argCountField = flags >>> 3;
+        const argCount =
+          argCountField === V1_ARG_COUNT_ESCAPE ? r.readVarint() : argCountField;
+        if (argCount > MAX_ARG_COUNT) throw new Error('Argument count exceeded');
+
+        let params: ParamDef[] | undefined;
+        let localVars: ParamDef[] | undefined;
+        let builtinLocalNames: Readonly<Record<string, string>> | undefined;
+        let returns: ParamDef[] | undefined;
+        let returnCount: number | undefined;
+        let returnTargets: (readonly ['Variable', string] | null)[] | undefined;
+
+        const childScopedLocalIds =
+          commandId === 'define' ? [] : [...scopedLocalIds];
+
+        if (commandId === 'loop' && hasExtra) {
+          localVars = readParamList();
+          for (const lv of localVars) childScopedLocalIds.push(lv.id);
+        }
+
+        const argScopedLocalIds =
+          commandId === 'loop' ? childScopedLocalIds : scopedLocalIds;
+        const args: (ArgValue | null)[] = [];
+        for (let a = 0; a < argCount; a++) {
+          args.push(readArgV2(argScopedLocalIds));
+        }
+
+        if (commandId === 'define') {
+          if (hasExtra) {
+            params = readParamList();
+            localVars = readParamList();
+            returns = readParamList();
+            returnCount = returns.length;
+            for (const p of params) childScopedLocalIds.push(p.id);
+            for (const lv of localVars) childScopedLocalIds.push(lv.id);
+          } else {
+            params = [];
+            localVars = [];
+            returns = [];
+            returnCount = 0;
+          }
+        } else if (commandId.startsWith('original:')) {
+          if (hasExtra) {
+            const tCount = r.readVarint();
+            if (tCount > MAX_PARAM_COUNT) throw new Error('Return targets count exceeded');
+            returnTargets = [];
+            for (let t = 0; t < tCount; t++) {
+              const ret = readArgV2(scopedLocalIds);
+              if (ret !== null && ret[0] !== 'Variable') {
+                throw new Error('Invalid returnTarget');
+              }
+              returnTargets.push(ret);
+            }
+          } else {
+            returnTargets = [];
+          }
+        } else if (hasExtra && (commandId === 'repeat' || commandId === 'for_each')) {
+          localVars = readParamList();
+          const bCount = r.readVarint();
+          if (bCount > 16) throw new Error('Too many builtin local names');
+          if (bCount > 0) {
+            const map: Record<string, string> = {};
+            for (let b = 0; b < bCount; b++) {
+              const k = r.readString();
+              const v = r.readString();
+              if (v.trim().length > 0) map[k] = v;
+            }
+            if (Object.keys(map).length > 0) builtinLocalNames = map;
+          }
+          for (const lv of localVars) childScopedLocalIds.push(lv.id);
+        } else if (hasExtra && commandId !== 'loop') {
+          localVars = readParamList();
+          for (const lv of localVars) childScopedLocalIds.push(lv.id);
+        }
+
+        if (commandId === 'repeat') {
+          childScopedLocalIds.push(`${nodeId}::index`);
+        } else if (commandId === 'for_each') {
+          childScopedLocalIds.push(`${nodeId}::item`);
+          childScopedLocalIds.push(`${nodeId}::index`);
+        }
+
+        const bodyNodes = hasBody
+          ? readNodeListV2(childScopedLocalIds, false, depth + 1)
+          : undefined;
+        const elseNodes = hasElse
+          ? readNodeListV2(childScopedLocalIds, false, depth + 1)
+          : undefined;
+
+        const needsSlots =
+          hasBody ||
+          hasElse ||
+          commandId === 'if' ||
+          commandId === 'if_button' ||
+          commandId === 'define' ||
+          commandId === 'start' ||
+          commandId === 'tap' ||
+          commandId === 'gamepad' ||
+          commandId === 'update' ||
+          commandId === 'loop' ||
+          commandId === 'repeat' ||
+          commandId === 'for_each';
+
+        const slots: CommandSlots = needsSlots
+          ? {
+              body: bodyNodes ?? [],
+              ...(commandId === 'if' || commandId === 'if_button'
+                ? { elseBody: elseNodes ?? [] }
+                : {}),
+            }
+          : {};
+
+        result.push({
+          id: nodeId,
+          commandId,
+          arguments: args,
+          slots,
+          ...(params !== undefined ? { params } : {}),
+          ...(localVars !== undefined ? { localVars } : {}),
+          ...(builtinLocalNames !== undefined ? { builtinLocalNames } : {}),
+          ...(returns !== undefined ? { returns } : {}),
+          ...(returnCount !== undefined ? { returnCount } : {}),
+          ...(returnTargets !== undefined ? { returnTargets } : {}),
+        });
+      }
+      return result;
+    };
+
+    const commands = readNodeListV2([], true, 0);
+    if (r.remaining() !== 0) return null;
+
+    return {
+      version: 1,
+      variables,
+      sprites,
+      commands,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function encodeProjectToHash(
   project: Project,
 ): Promise<UrlEncodeResult> {
-  const binaryBytes = packProjectV1(project);
-  const rawHash = `${PREFIX_V1_RAW}${bytesToBase64Url(binaryBytes)}`;
+  const binaryBytes = packProjectV2(project);
+  const rawHash = `${PREFIX_V2_RAW}${bytesToBase64Url(binaryBytes)}`;
 
   let hash = rawHash;
   if (typeof CompressionStream !== 'undefined') {
     try {
       const compressed = await compressDeflateRaw(binaryBytes);
-      const compressedHash = `${PREFIX_V1_DEFLATE}${bytesToBase64Url(compressed)}`;
+      const compressedHash = `${PREFIX_V2_DEFLATE}${bytesToBase64Url(compressed)}`;
       if (compressedHash.length <= rawHash.length) {
         hash = compressedHash;
       }
@@ -1072,7 +1891,7 @@ export async function encodeProjectToHash(
 
 /**
  * URL末尾のハッシュ文字列からプロジェクトを復元します。
- * - `#v1.`（deflate-raw圧縮）および `#v1u.`（非圧縮）に対応しています。
+ * - `#v2.` / `#v2u.` および旧形式 `#v1.` / `#v1u.` に対応しています。
  * - 破損・上限超過・非対応形式の場合は例外を投げずに `null` を返します。
  */
 export async function decodeProjectFromHash(
@@ -1084,6 +1903,20 @@ export async function decodeProjectFromHash(
   if (normalizedHash.length > MAX_HASH_LENGTH) return null;
 
   try {
+    if (normalizedHash.startsWith(PREFIX_V2_DEFLATE)) {
+      if (typeof DecompressionStream === 'undefined') return null;
+      const payload = normalizedHash.slice(PREFIX_V2_DEFLATE.length);
+      const compressed = base64UrlToBytes(payload);
+      const decompressed = await decompressDeflateRaw(compressed);
+      return unpackProjectV2(decompressed);
+    }
+
+    if (normalizedHash.startsWith(PREFIX_V2_RAW)) {
+      const payload = normalizedHash.slice(PREFIX_V2_RAW.length);
+      const rawBytes = base64UrlToBytes(payload);
+      return unpackProjectV2(rawBytes);
+    }
+
     if (normalizedHash.startsWith(PREFIX_V1_DEFLATE)) {
       if (typeof DecompressionStream === 'undefined') return null;
       const payload = normalizedHash.slice(PREFIX_V1_DEFLATE.length);

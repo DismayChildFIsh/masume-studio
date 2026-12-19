@@ -1,4 +1,5 @@
 import type { ArgValue, CommandNode, Project } from './domain/types.js';
+import { CommandRegistry } from './master/commands/index.js';
 import { decodeProjectFromHash } from './io/url-share.js';
 import { SpriteRasterizer } from './renderer/sprite-rasterizer.js';
 import { createEmptyProject, ProjectStore } from './state/project-store.js';
@@ -14,6 +15,7 @@ import { PaletteView } from './ui/palette-view.js';
 import { ParamEditorModal } from './ui/param-editor-modal.js';
 import { PlayView } from './ui/play-view.js';
 import { SpriteEditorView } from './ui/sprite-editor-view.js';
+import { SpriteManagerView } from './ui/sprite-manager-view.js';
 import { VariableManagerView } from './ui/variable-manager-view.js';
 
 /**
@@ -114,6 +116,7 @@ async function bootstrap(): Promise<void> {
   const editorTabsEl = requireElement<HTMLElement>('editor-tabs');
   const commandTreePanelEl = requireElement<HTMLElement>('command-tree-panel');
   const variablePanelEl = requireElement<HTMLElement>('variable-panel');
+  const spritePanelEl = requireElement<HTMLElement>('sprite-panel');
   const issuePanelEl = requireElement<HTMLElement>('issue-panel');
   const fabAddEl = requireElement<HTMLButtonElement>('fab-add');
   const editorFooterEl = requireElement<HTMLElement>('editor-footer');
@@ -159,16 +162,30 @@ async function bootstrap(): Promise<void> {
   );
 
   const helpModal = new HelpModal(modalRootEl);
-  const spriteEditorView = new SpriteEditorView(modalRootEl);
+  let spriteManagerView: SpriteManagerView;
+  const spriteEditorView = new SpriteEditorView({
+    modalRootEl,
+    onSave: (sprite, isEdit) => {
+      store.dispatch((prev) => {
+        const list = prev.sprites ?? [];
+        const nextSprites = isEdit
+          ? list.map((s) => (s.id === sprite.id ? sprite : s))
+          : [...list, sprite];
+        return { ...prev, sprites: nextSprites };
+      });
+      spriteManagerView.scrollToAndSelectSprite(sprite.id);
+    },
+  });
   const paramModal = new ParamEditorModal({
     modalRootEl,
     rasterizer,
-    getCustomSprites: () => spriteEditorView.getCustomSprites(),
+    getCustomSprites: () => store.getSnapshot().project.sprites ?? [],
   });
 
   const tabPanels: Record<EditorTabId, HTMLElement> = {
     commands: commandTreePanelEl,
     variables: variablePanelEl,
+    sprites: spritePanelEl,
     issues: issuePanelEl,
   };
   const tabScrollTops = new Map<EditorTabId, number>();
@@ -182,6 +199,7 @@ async function bootstrap(): Promise<void> {
     currentTab = tab;
     commandTreePanelEl.hidden = tab !== 'commands';
     variablePanelEl.hidden = tab !== 'variables';
+    spritePanelEl.hidden = tab !== 'sprites';
     issuePanelEl.hidden = tab !== 'issues';
     const nextPanel = tabPanels[tab];
     nextPanel.scrollTop = tabScrollTops.get(tab) ?? 0;
@@ -198,6 +216,19 @@ async function bootstrap(): Promise<void> {
     onJumpToNode: (nodeId) => {
       headerView.setActiveTab('commands');
       editorView.scrollToAndHighlightNode(nodeId);
+    },
+  });
+
+  spriteManagerView = new SpriteManagerView({
+    store,
+    containerEl: spritePanelEl,
+    callbacks: {
+      onAddSprite: () => {
+        spriteEditorView.open(store.getSnapshot().project.sprites ?? []);
+      },
+      onEditSprite: (spriteId) => {
+        spriteEditorView.open(store.getSnapshot().project.sprites ?? [], spriteId);
+      },
     },
   });
 
@@ -246,12 +277,21 @@ async function bootstrap(): Promise<void> {
         });
       },
       onOpenReturnTargetModal: (node, targetIndex, ancestors) => {
+        const currentProject = store.getSnapshot().project;
+        const defId = CommandRegistry.extractDefineId(node.commandId);
+        const defNode = currentProject.commands.find(
+          (c) => c.commandId === 'define' && c.id === defId,
+        );
+        const retDef = defNode?.returns?.[targetIndex];
+        const retName = retDef?.name.trim() || `戻り値${targetIndex + 1}`;
+        const retVarType = retDef?.varType ?? 'scalar';
         paramModal.openArgEditor({
-          project: store.getSnapshot().project,
+          project: currentProject,
           ancestors,
           paramSpec: {
-            name: `戻り値${targetIndex + 1}格納先`,
+            name: `${retName}格納先`,
             allowedTypes: ['Variable'],
+            allowedVarTypes: [retVarType],
             rejectReadOnly: true,
           },
           currentValue: node.returnTargets?.[targetIndex] ?? null,
@@ -267,12 +307,28 @@ async function bootstrap(): Promise<void> {
       onOpenDefineModal: (defineNode) => {
         paramModal.openDefineSettings({
           defineNode,
-          onSave: (nextParams, nextLocalVars, nextReturnCount) => {
+          onSave: (nextParams, nextLocalVars, nextReturns) => {
             store.updateDefine(
               defineNode.id,
               nextParams,
               nextLocalVars,
-              nextReturnCount,
+              nextReturns,
+            );
+          },
+        });
+      },
+      onOpenLocalVarsModal: (containerNode) => {
+        const title = CommandRegistry.isBuiltinId(containerNode.commandId)
+          ? (CommandRegistry.getSpec(containerNode.commandId)?.name ?? containerNode.commandId)
+          : containerNode.commandId;
+        paramModal.openLocalVarsSettings({
+          title,
+          node: containerNode,
+          onSave: (nextLocalVars, nextBuiltinLocalNames) => {
+            store.updateContainerLocalVars(
+              containerNode.id,
+              nextLocalVars,
+              nextBuiltinLocalNames,
             );
           },
         });
@@ -318,6 +374,7 @@ async function bootstrap(): Promise<void> {
     headerEl: playHeaderEl,
     canvasEl: gameCanvasEl,
     padEl: virtualPadEl,
+    modalRootEl,
     callbacks: {
       onExitPlay: () => {
         setPlayPinchLocked(false);
@@ -358,6 +415,9 @@ async function bootstrap(): Promise<void> {
       onAddVariableRequested: () => {
         variableView.addNewVariable();
       },
+      onAddSpriteRequested: () => {
+        spriteEditorView.open(store.getSnapshot().project.sprites ?? []);
+      },
     },
   });
 
@@ -390,6 +450,9 @@ async function bootstrap(): Promise<void> {
                 if (d.target === 'variable' && d.variableId) {
                   headerView.setActiveTab('variables');
                   variableView.scrollToAndSelectVariable(d.variableId);
+                } else if (d.target === 'sprite' && d.spriteId) {
+                  headerView.setActiveTab('sprites');
+                  spriteManagerView.scrollToAndSelectSprite(d.spriteId);
                 } else {
                   headerView.setActiveTab('commands');
                   editorView.scrollToAndHighlightNode(d.nodeId);

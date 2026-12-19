@@ -16,8 +16,9 @@ import type { EditorTabId } from './header-view.js';
 
 const CATEGORY_LABELS: Readonly<Record<CommandCategory, string>> = {
   event: 'イベント',
-  sprite: 'スプライト',
+  sprite: '画像',
   calc: '計算',
+  array: '配列',
   control: '制御',
   original: 'オリジナル',
 };
@@ -27,6 +28,7 @@ export interface PaletteViewCallbacks {
   readonly onPlayRequested: () => void;
   readonly onPlayBlockedByErrors: () => void;
   readonly onAddVariableRequested: () => void;
+  readonly onAddSpriteRequested: () => void;
 }
 
 /**
@@ -66,6 +68,10 @@ export class PaletteView {
     this.fabEl.addEventListener('click', () => {
       if (this.activeTab === 'variables') {
         this.callbacks.onAddVariableRequested();
+        return;
+      }
+      if (this.activeTab === 'sprites') {
+        this.callbacks.onAddSpriteRequested();
         return;
       }
       this.openPicker(null, null, undefined);
@@ -283,6 +289,7 @@ export class PaletteView {
       'event',
       'sprite',
       'calc',
+      'array',
       'control',
       'original',
     ];

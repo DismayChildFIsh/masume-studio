@@ -1,3 +1,4 @@
+import type { CustomSprite } from '../domain/types.js';
 import { SpriteCatalog } from '../master/sprites/index.js';
 
 /** 1スプライトの論理解像度（8×8ドット） */
@@ -13,6 +14,25 @@ export const SPRITE_PIXEL_SIZE = 8;
  */
 export class SpriteRasterizer {
   private readonly cache = new Map<string, HTMLCanvasElement>();
+  private readonly customSprites = new Map<string, readonly number[]>();
+
+  /**
+   * プロジェクト内のオリジナル画像一覧を同期し、変更・削除されたカスタム画像のキャッシュを破棄します。
+   */
+  setCustomSprites(sprites: readonly CustomSprite[] | undefined): void {
+    for (const oldId of this.customSprites.keys()) {
+      this.cache.delete(oldId);
+      this.cache.delete(`${oldId}::inv`);
+    }
+    this.customSprites.clear();
+
+    if (!sprites) return;
+    for (const sp of sprites) {
+      this.customSprites.set(sp.id, sp.pixels);
+      this.cache.delete(sp.id);
+      this.cache.delete(`${sp.id}::inv`);
+    }
+  }
 
   /**
    * 指定された画像IDに対応する 8×8 オフスクリーンCanvasを取得します（初回のみ生成）。
@@ -24,7 +44,8 @@ export class SpriteRasterizer {
     if (cached) return cached;
 
     const asset = SpriteCatalog.getById(spriteId);
-    if (!asset) return null;
+    const pixels = asset ? asset.pixels : this.customSprites.get(spriteId);
+    if (!pixels) return null;
 
     const canvas = document.createElement('canvas');
     canvas.width = SPRITE_PIXEL_SIZE;
@@ -34,7 +55,6 @@ export class SpriteRasterizer {
     if (!ctx) return null;
 
     ctx.imageSmoothingEnabled = false;
-    const pixels = asset.pixels;
 
     if (inverted) {
       ctx.fillStyle = '#FFFFFF';

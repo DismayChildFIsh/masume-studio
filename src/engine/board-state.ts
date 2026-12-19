@@ -79,6 +79,33 @@ export class BoardState {
   }
 
   /**
+   * 指定された矩形範囲（X1, Y1 〜 X2, Y2）内の全画像レイヤーを消去します。
+   */
+  clearRect(x1: number, y1: number, x2: number, y2: number): void {
+    const rawMinX = Math.floor(Math.min(x1, x2));
+    const rawMaxX = Math.floor(Math.max(x1, x2));
+    const rawMinY = Math.floor(Math.min(y1, y2));
+    const rawMaxY = Math.floor(Math.max(y1, y2));
+    if (
+      rawMaxX < 0 ||
+      rawMinX >= BOARD_GRID_SIZE ||
+      rawMaxY < 0 ||
+      rawMinY >= BOARD_GRID_SIZE
+    ) {
+      return;
+    }
+    const minX = Math.max(0, rawMinX);
+    const maxX = Math.min(BOARD_GRID_SIZE - 1, rawMaxX);
+    const minY = Math.max(0, rawMinY);
+    const maxY = Math.min(BOARD_GRID_SIZE - 1, rawMaxY);
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        this.cells.delete(this.key(x, y));
+      }
+    }
+  }
+
+  /**
    * 指定座標の全レイヤーを現在角度から時計回りに加算回転します（0〜359°に正規化）。
    */
   rotateAt(x: number, y: number, deltaDeg: number): void {

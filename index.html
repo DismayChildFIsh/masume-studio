@@ -1,62 +1,57 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
-    />
-    <title>マス目スタジオ</title>
-    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-    <link rel="stylesheet" href="./styles/tokens.css" />
-    <link rel="stylesheet" href="./styles/layout.css" />
-    <link rel="stylesheet" href="./styles/components.css" />
-  </head>
-  <body>
-    <!-- エディタ画面（初期表示） -->
-    <div id="app-editor" class="app-screen">
-      <header id="editor-header" class="top-header"></header>
-      <nav id="editor-tabs" class="tab-bar" aria-label="編集タブ"></nav>
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+  />
+  <title>マス目スタジオ</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/layout.css" />
+  <link rel="stylesheet" href="./styles/components.css" />
+</head>
+<body>
+  <!-- エディタ画面（初期表示） -->
+  <div id="app-editor" class="app-screen">
+    <header id="editor-header" class="top-header"></header>
+    <nav id="editor-tabs" class="tab-bar" aria-label="編集タブ"></nav>
 
-      <main id="editor-main" class="editor-main">
-        <section id="command-tree-panel" class="tab-panel"></section>
-        <section id="variable-panel" class="tab-panel" hidden></section>
-        <section id="issue-panel" class="tab-panel" hidden></section>
-      </main>
+    <main id="editor-main" class="editor-main">
+      <section id="command-tree-panel" class="tab-panel"></section>
+      <section id="variable-panel" class="tab-panel" hidden></section>
+      <section id="sprite-panel" class="tab-panel" hidden></section>
+      <section id="issue-panel" class="tab-panel" hidden></section>
+    </main>
 
-      <button
-        id="fab-add"
-        class="fab-add"
-        type="button"
-        aria-label="コマンドまたは変数を追加"
-      >
-        ＋
-      </button>
+    <button
+      id="fab-add"
+      class="fab-add"
+      type="button"
+      aria-label="コマンドまたは変数を追加"
+    >＋</button>
 
-      <footer id="editor-footer" class="bottom-footer"></footer>
-      <div id="menu-popover" class="menu-popover" hidden></div>
-      <div id="palette-root"></div>
-    </div>
+    <footer id="editor-footer" class="bottom-footer"></footer>
+    <div id="menu-popover" class="menu-popover" hidden></div>
+    <div id="palette-root"></div>
+  </div>
 
-    <!-- プレイ画面（全画面） -->
-    <div id="app-play" class="app-screen" hidden>
-      <header id="play-header" class="top-header play-header"></header>
-      <main id="play-stage" class="play-stage">
-        <div class="canvas-wrapper">
-          <canvas id="game-canvas" width="128" height="128"></canvas>
-        </div>
-        <div
-          id="virtual-pad"
-          class="virtual-pad"
-          aria-label="仮想ゲームパッド"
-        ></div>
-      </main>
-    </div>
+  <!-- プレイ画面（全画面） -->
+  <div id="app-play" class="app-screen" hidden>
+    <header id="play-header" class="top-header play-header"></header>
+    <main id="play-stage" class="play-stage">
+      <div class="canvas-wrapper">
+        <canvas id="game-canvas" width="128" height="128"></canvas>
+      </div>
+      <div id="virtual-pad" class="virtual-pad" aria-label="仮想ゲームパッド"></div>
+    </main>
+  </div>
 
-    <!-- 共通モーダルルート -->
-    <div id="modal-root" class="modal-root" hidden></div>
+  <!-- 共通モーダルルート -->
+  <div id="modal-root" class="modal-root" hidden></div>
 
-    <!-- TypeScript ビルド出力先（ESM） -->
-    <script type="module" src="./src/main.js"></script>
-  </body>
+  <!-- TypeScript ビルド出力先（ESM） -->
+  <script type="module" src="./src/main.ts"></script>
+</body>
 </html>
