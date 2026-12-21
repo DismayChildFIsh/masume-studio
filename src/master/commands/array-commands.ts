@@ -122,6 +122,86 @@ export const ARRAY_COMMANDS: readonly CommandSpec[] = [
     description: '2次元配列の指定行・列に値を設定します（範囲外はエラー）。',
   },
   {
+    id: 'array_len',
+    category: 'array',
+    name: '長さ(len)',
+    placement: 'nested',
+    params: [
+      {
+        name: '代入先',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['scalar'],
+        rejectReadOnly: true,
+      },
+      {
+        name: '配列',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['array1d', 'array2d'],
+      },
+    ],
+    slots: [],
+    description: '配列の長さ（1次元なら要素数、2次元なら行数）を代入します。',
+  },
+  {
+    id: 'for_each',
+    category: 'array',
+    name: '配列をくり返す(forEach)',
+    placement: 'nested',
+    params: [
+      {
+        name: '配列',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['array1d'],
+      },
+    ],
+    slots: [{ key: 'body', label: '繰り返し内容' }],
+    localVars: [
+      { id: 'item', name: '要素' },
+      { id: 'index', name: '添字' },
+    ],
+    description: '1次元配列の各要素について順に実行し、_要素 と _添字 を参照できます。',
+  },
+  {
+    id: 'array_push',
+    category: 'array',
+    name: '末尾に追加(push)',
+    placement: 'nested',
+    params: [
+      {
+        name: '配列',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['array1d'],
+        rejectReadOnly: true,
+      },
+      { name: '要素', allowedTypes: ['Number', 'Variable'] },
+    ],
+    slots: [],
+    description: '1次元配列の末尾に要素を追加します。',
+  },
+  {
+    id: 'array_pop',
+    category: 'array',
+    name: '末尾から取出(pop)',
+    placement: 'nested',
+    params: [
+      {
+        name: '代入先',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['scalar'],
+        rejectReadOnly: true,
+        optional: true,
+      },
+      {
+        name: '配列',
+        allowedTypes: ['Variable'],
+        allowedVarTypes: ['array1d'],
+        rejectReadOnly: true,
+      },
+    ],
+    slots: [],
+    description: '1次元配列の末尾から要素を取り出します（空配列はエラー、代入先は省略可）。',
+  },
+  {
     id: 'array_get_row',
     category: 'array',
     name: '行取得(2次元→1次元)',
@@ -164,46 +244,6 @@ export const ARRAY_COMMANDS: readonly CommandSpec[] = [
     ],
     slots: [],
     description: '2次元配列の指定行に1次元配列をコピー設定します（範囲外はエラー）。',
-  },
-  {
-    id: 'array_len',
-    category: 'array',
-    name: '長さ(len)',
-    placement: 'nested',
-    params: [
-      {
-        name: '代入先',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['scalar'],
-        rejectReadOnly: true,
-      },
-      {
-        name: '配列',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['array1d', 'array2d'],
-      },
-    ],
-    slots: [],
-    description: '配列の長さ（1次元なら要素数、2次元なら行数）を代入します。',
-  },
-  {
-    id: 'for_each',
-    category: 'array',
-    name: '配列をくり返す(forEach)',
-    placement: 'nested',
-    params: [
-      {
-        name: '配列',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['array1d'],
-      },
-    ],
-    slots: [{ key: 'body', label: '繰り返し内容' }],
-    localVars: [
-      { id: 'item', name: '要素' },
-      { id: 'index', name: '添字' },
-    ],
-    description: '1次元配列の各要素について順に実行し、_要素 と _添字 を参照できます。',
   },
   {
     id: 'array_find_1d',
@@ -299,46 +339,6 @@ export const ARRAY_COMMANDS: readonly CommandSpec[] = [
     ],
     slots: [],
     description: '1次元配列の開始〜終了（終了は含まない）を切り出して代入します。',
-  },
-  {
-    id: 'array_push',
-    category: 'array',
-    name: '末尾に追加(push)',
-    placement: 'nested',
-    params: [
-      {
-        name: '配列',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['array1d'],
-        rejectReadOnly: true,
-      },
-      { name: '要素', allowedTypes: ['Number', 'Variable'] },
-    ],
-    slots: [],
-    description: '1次元配列の末尾に要素を追加します。',
-  },
-  {
-    id: 'array_pop',
-    category: 'array',
-    name: '末尾から取出(pop)',
-    placement: 'nested',
-    params: [
-      {
-        name: '代入先',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['scalar'],
-        rejectReadOnly: true,
-        optional: true,
-      },
-      {
-        name: '配列',
-        allowedTypes: ['Variable'],
-        allowedVarTypes: ['array1d'],
-        rejectReadOnly: true,
-      },
-    ],
-    slots: [],
-    description: '1次元配列の末尾から要素を取り出します（空配列はエラー、代入先は省略可）。',
   },
   {
     id: 'array_unshift',

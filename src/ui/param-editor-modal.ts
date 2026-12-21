@@ -284,7 +284,7 @@ export class ParamEditorModal {
         nameInput.style.minHeight = '36px';
         nameInput.style.padding = '4px 8px';
         nameInput.addEventListener('input', () => {
-          localVars[i] = { ...item, name: nameInput.value.slice(0, 50) };
+          localVars[i] = { ...localVars[i], name: nameInput.value.slice(0, 50) };
         });
 
         const typeSelect = document.createElement('select');
@@ -303,7 +303,7 @@ export class ParamEditorModal {
         }
         typeSelect.addEventListener('change', () => {
           const nextType = typeSelect.value as VarType;
-          localVars[i] = { ...item, varType: nextType };
+          localVars[i] = { ...localVars[i], varType: nextType };
         });
 
         const row = el(
@@ -456,7 +456,7 @@ export class ParamEditorModal {
         nameInput.style.minHeight = '38px';
         nameInput.style.padding = '4px 8px';
         nameInput.addEventListener('input', () => {
-          list[i] = { ...item, name: nameInput.value.slice(0, 50) };
+          list[i] = { ...list[i], name: nameInput.value.slice(0, 50) };
         });
 
         const typeSelect = document.createElement('select');
@@ -475,7 +475,7 @@ export class ParamEditorModal {
         }
         typeSelect.addEventListener('change', () => {
           const nextType = typeSelect.value as VarType;
-          list[i] = { ...item, varType: nextType };
+          list[i] = { ...list[i], varType: nextType };
         });
 
         const row = el(
