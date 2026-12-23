@@ -1,90 +1,252 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
-  <head>
-    <meta charset="UTF-8" />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
-    />
-    <title>マス目スタジオ</title>
-    <meta
-      name="description"
-      content="スマホやPCのブラウザで16×16マスのモノクロドット絵ゲームを作って共有できるブロックプログラミングツール。"
-    />
-    <!-- Open Graph / X (Twitter) Card -->
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://masume-studio.vercel.app/" />
-    <meta property="og:title" content="マス目スタジオ" />
-    <meta
-      property="og:description"
-      content="スマホやPCのブラウザで16×16マスのモノクロドット絵ゲームを作って共有できるブロックプログラミングツール。"
-    />
-    <meta property="og:site_name" content="マス目スタジオ" />
-    <meta
-      property="og:image"
-      content="https://masume-studio.vercel.app/og-icon.png"
-    />
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="マス目スタジオ" />
-    <meta
-      name="twitter:description"
-      content="スマホやPCのブラウザで16×16マスのモノクロドット絵ゲームを作って共有できるブロックプログラミングツール。"
-    />
-    <meta
-      name="twitter:image"
-      content="https://masume-studio.vercel.app/og-icon.png"
-    />
-    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-    <link rel="stylesheet" href="./styles/tokens.css" />
-    <link rel="stylesheet" href="./styles/layout.css" />
-    <link rel="stylesheet" href="./styles/components.css" />
-  </head>
-  <body>
-    <!-- エディタ画面（初期表示） -->
-    <div id="app-editor" class="app-screen">
-      <header id="editor-header" class="top-header"></header>
-      <nav id="editor-tabs" class="tab-bar" aria-label="編集タブ"></nav>
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+  />
+  <script>
+    (function () {
+      var h = window.location.hash;
+      if (
+        h.startsWith('#v2.') ||
+        h.startsWith('#v2u.') ||
+        h.startsWith('#v1.') ||
+        h.startsWith('#v1u.')
+      ) {
+        window.location.replace('./app/' + h);
+      }
+    })();
+  </script>
+  <title>マス目スタジオ — スマホひとつで、ゲームが作れる。</title>
+  <meta
+    name="description"
+    content="スマホひとつで、ゲームが作れる。タップだけで組めるブロック操作で、16×16マスのモノクロゲームを作ってURLでそのまま共有できます。"
+  />
+  <!-- Open Graph / X (Twitter) Card -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://masume-studio.vercel.app/" />
+  <meta property="og:title" content="マス目スタジオ" />
+  <meta
+    property="og:description"
+    content="スマホひとつで、ゲームが作れる。タップだけで組めるブロック操作で、16×16マスのモノクロゲームを作ってURLでそのまま共有できます。"
+  />
+  <meta property="og:site_name" content="マス目スタジオ" />
+  <meta property="og:image" content="https://masume-studio.vercel.app/og-icon.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="マス目スタジオ" />
+  <meta
+    name="twitter:description"
+    content="スマホひとつで、ゲームが作れる。タップだけで組めるブロック操作で、16×16マスのモノクロゲームを作ってURLでそのまま共有できます。"
+  />
+  <meta name="twitter:image" content="https://masume-studio.vercel.app/og-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/landing.css" />
+</head>
+<body>
+  <div class="lp-shell">
+    <header class="lp-header">
+      <a class="lp-brand" href="./">
+        <img class="lp-brand-icon" src="./icon.svg" alt="" width="28" height="28" />
+        <span class="lp-brand-name">マス目スタジオ</span>
+      </a>
+      <nav class="lp-nav" aria-label="ページ内ナビゲーション">
+        <a href="#samples">サンプル</a>
+        <a href="#specs">仕様</a>
+        <a href="https://github.com/DismayChildFIsh/masume-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </header>
 
-      <main id="editor-main" class="editor-main">
-        <section id="command-tree-panel" class="tab-panel"></section>
-        <section id="variable-panel" class="tab-panel" hidden></section>
-        <section id="sprite-panel" class="tab-panel" hidden></section>
-        <section id="issue-panel" class="tab-panel" hidden></section>
-      </main>
-
-      <button
-        id="fab-add"
-        class="fab-add"
-        type="button"
-        aria-label="コマンドまたは変数を追加"
-      >
-        ＋
-      </button>
-
-      <footer id="editor-footer" class="bottom-footer"></footer>
-      <div id="menu-popover" class="menu-popover" hidden></div>
-      <div id="palette-root"></div>
-    </div>
-
-    <!-- プレイ画面（全画面） -->
-    <div id="app-play" class="app-screen" hidden>
-      <header id="play-header" class="top-header play-header"></header>
-      <main id="play-stage" class="play-stage">
-        <div class="canvas-wrapper">
-          <canvas id="game-canvas" width="128" height="128"></canvas>
+    <main>
+      <section class="lp-hero">
+        <img class="hero-icon" src="./icon.svg" alt="マス目スタジオ アイコン" width="72" height="72" />
+        <p class="hero-kicker">MOBILE-FIRST BLOCK GAME STUDIO</p>
+        <h1 class="hero-title">スマホひとつで、<br class="sp-br" />ゲームが作れる。</h1>
+        <p class="hero-lead">
+          タップだけで組めるブロック操作。16×16マスのモノクロゲームを作って、URLでそのまま共有できます。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="./app/">マス目スタジオを開く</a>
+          <a class="btn btn-secondary" href="#samples">サンプルで遊ぶ</a>
         </div>
-        <div
-          id="virtual-pad"
-          class="virtual-pad"
-          aria-label="仮想ゲームパッド"
-        ></div>
-      </main>
-    </div>
+      </section>
 
-    <!-- 共通モーダルルート -->
-    <div id="modal-root" class="modal-root" hidden></div>
+      <section class="lp-section" aria-labelledby="features-heading">
+        <h2 id="features-heading" class="section-title">特長</h2>
+        <div class="feature-grid">
+          <article class="feature-card">
+            <div class="feature-thumb">
+              <img src="/images/feature-mobile.png" alt="スマホ操作のブロックエディタとプレイ画面" />
+            </div>
+            <div class="feature-body">
+              <h3>スマホ操作に特化</h3>
+              <p>ドラッグ＆ドロップに頼らないタップ中心のブロック編集。画面下の仮想ゲームパッドで、そのまま動かして確かめられます。</p>
+            </div>
+          </article>
+          <article class="feature-card">
+            <div class="feature-thumb">
+              <img src="/images/feature-play.png" alt="16×16のモノクロドット絵プレイ画面の例" />
+            </div>
+            <div class="feature-body">
+              <h3>16×16のモノクロドット絵</h3>
+              <p>内蔵スプライト（英数字含む）と8×8オリジナル画像エディタで、シンプルな白黒2色のドット絵ゲームが作れます。</p>
+            </div>
+          </article>
+          <article class="feature-card">
+            <div class="feature-body">
+              <h3>URLでそのまま共有</h3>
+              <p>サーバーへの保存やアカウント登録は不要。プロジェクト全体がURLに収まるため、リンクを送るだけで遊んでもらえます。</p>
+            </div>
+          </article>
+        </div>
+      </section>
 
-    <!-- TypeScript ビルド出力先（ESM） -->
-    <script type="module" src="./src/main.ts"></script>
-  </body>
+      <section class="lp-section" aria-labelledby="preview-heading">
+        <h2 id="preview-heading" class="section-title">その他の画面</h2>
+        <div class="preview-grid">
+          <figure class="preview-card">
+            <div class="preview-thumb">
+              <img src="/images/preview-sprite.png" alt="内蔵画像一覧と8×8オリジナル画像エディタ" />
+            </div>
+            <figcaption>ドットをタップしてオリジナルの画像やキャラクターを描けます。</figcaption>
+          </figure>
+          <figure class="preview-card">
+            <div class="preview-thumb">
+              <img src="/images/preview-watch.png" alt="プレイ画面上の変数ウォッチリスト表示" />
+            </div>
+            <figcaption>実行中の変数や1次元・2次元配列の中身をフロート表示で確認できます。</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="samples" class="lp-section" aria-labelledby="samples-heading">
+        <h2 id="samples-heading" class="section-title">サンプルで遊ぶ</h2>
+        <p class="section-lead">タップするとそのままエディタで開きます。動きを遊んだり、中の組み方をのぞいたりできます。</p>
+        <div class="sample-grid">
+        <a class="sample-card" href="./app/#v2.hVbtbhNHFL0zs3vvznrjLC5BDorCFkVCVX_Bf0q_aKHtA7Rvw64DBDvUtIqTBlLCRwRWEUlEQDQkwMNMxg6_eIXqzqyNS4IiWau7Z-983HPO3LEaC9HkGyaflaRNPut-c6G2Lx_1FrftrT9EqG17y8cSk_2rHZOv772-2X-9jrX-i_l3-e-meGKKR6axZYq3QWKKbdNYMI1d07hxHGv99hu70rWtjslbJl_u32pgzRTP3Pd7_RfF3qtr73dXUfOwYssUD04k_VuN4RpwouZf3115tn9_3u8DQu3BXmezWoUJEPLUGCYCEjv3d29ltRwaTk2SiEHKcynGMoM0IyChQUkXgZYqOFYnkAScQXBKYyLOpVhBpURlahKjGBDiMFWoqkG9Ahc4qNT5qaIwVVUPX-KgUueng-se_oqDSp2fKjoNCF9DmmGIIW9hahLDWCGqb-EnOA3jKYbymwgpzZCQygyKA0zEeIokOU3qJBAXIpRSJ2IQhBwoqRMYBFL8HAg4PyZKtfqPd2yrI0D7oNfZVDDRW9w0-ZLJZ0cVhRnW_UZrCJj8ickLU7Q83_3OP7b9EmbYEUdmRWlGAgMNBE4IJcWMj6SqihkuOSCRZiRVogUGU5Mk40CKixGxQIqEFswCqRJVH0rqtdv9hR0QQL_aV4973WUIxlMCDJj3CoGaZol5cZUOIR5e-ubO897ipoAJfi3W2LqN66bRMMWGKbYVYEkHln5LeitX7NrjEqVfEjaNIPlDQiBIlT4TrgJAyYpF6GsFUgNclTjzwj4k-WPKjrwYEZzXYsJe7Zr8ERPIu_rT1yicKb_jlDFR6y1uvt-9XRbhv3-iCD0sYtqlz9u7Rf_Oc5M_2fu3afJ5U7Tsnbu9ziZ8Vh6we0W_2P6tpNMP2rDtLXuzaeeuOYlnTdEyeev97irUyz00_zJFc__tgsmXyuU-4mqgDw1mPn5wr1-ehWqakSZg35fsMk2SNB9SdoM6qQWxGyAOlBTOIIoNMp5SgPweKtSStHcYhcp9AC8ROs5RC2c4UlUthpmS3UZEGvxHIl4pzShSUzxgapKiWBGrR5ETO-C24Cea1oLo-zoBEUWsUHkEFnZso71_v9tfe6WgdrDkQ4gBctWBFOzYMRqUC8ojZ0aQwCHpCIIOyUaQyCHHRpDYIbURJHHINCO8eVM8NY2HvMlGbufW7PrtT9krOOKMeP907cYb-3bF5MumaP2v0YRHnSEWIODGwN0DgxgoYKklqssHD5ZPlr7VjCbLy3CJzxhXN7DsyDZte9G-WRKHCSQ_KuhQ2wqIe3M7pmjaK2tnA2dYKO8XoRItnY2Ev3NmIhIfDOJn3e8-teu35Sc4HlIM4os630-jE3jWj5qg1MZNUCknGB9etbZ5r7--BALG7Y1nJn9o8tW918umaIJKM9SoB3clah2o4wN7uttFj8zjfS4pUyelmpZjmZqWqBVyUxv9O2CKB85bSzLNEBF9f0eMQ9cyUbFMn4_2uMH90vWFDPQ6vFz5sScPAOpMnQQzeaZOkgmZcUfoPw">
+          <div class="sample-thumb">
+            <img src="/images/sample-1.png" alt="サンプル1：ボールを落とさないゲーム" />
+          </div>
+          <div class="sample-body">
+            <span class="sample-badge">SAMPLE 1</span>
+            <h3 class="sample-title">サンプル1：ボールを落とさないゲーム</h3>
+            <p class="sample-desc">左右キーとA/Bボタンでバーを動かして、ボールを受け止めるゲーム</p>
+            <span class="sample-cta">開いて遊ぶ →</span>
+          </div>
+        </a>
+        <a class="sample-card" href="./app/#v2.tZfNc1RFEMCnp-dNv_fydvexAm5ga32HLSt486wRAoQvUSgUK1uWNz148eyR3UVdSDAIhBQEQSTyUUjAClTCZ67-H7NvNzn5L1gz83YzJIs3q1IvPb_u-Uj3dPcE3_K2qOZ11Xj6vqovTKTP7nTuXpEuq_WYVPWHqn6aU6Dqp81Py8P28lmuv5PCw3TptvQwnV70vW2qsaSat1SzqZozqnk_nbvemXn0N8jAKF6o5iJFqrGiGvOq2VLN-15xw4z28gPuRao5q5p_qsZ8e_mB8GT3SaP97Ecpi907z9PJGdW4rxq3VXNRNVsy6j6ZWqv_3LnSWLt8Ue7csNy6aWNF7kzPnEvnrm8w6Vx-mp7_5V3ZnZtf-_V3IXJsOwN4J4c-A-_b777-5nuomSEw2bn8U_pgtocnRJwQEAs4-kaCgBHvScjfS2SRGHEC9IBlB-3eudCZeRRJtoeVh2UQMpmDfAlDrIC37-j42ImMhpoKrMDQ8ZOfHUrGkmMnkr2ZbgiPsDiRsYz1NuVhGYdC-lCIZSCjzCYK40QWZCFgPs-XkGMZos_HjifHxz4dP5ocO5EvYYQVEHp1URpiJ3E7VqxQwkoY668d7sCKX9JfvCYsKRtSxgo-hnyJcxCfHPtiXOtq6PNcgjGXefQ1GMHtvBgTk_lcghUuC-gDwKHYZz7wIOJw0JceDyLUguBBJLRAPIg8LUgeRAz6LtnLeBCBOx7NQcFeWtW40Jme7l56jgzTU_OMslvNKLvKjBXLw8RChhz00T4gIJ4RYciHDpGGjDrEN-Qjh4SG7HZIZMgeh-QNGXNIbMhehxQN2eeQrYbsd8h2Q8YdUjLkgEN2GHLQIWVDDjmkYshhhySGHNFkqKS_KIyDQQ7BWKzBaAAFmx59J7-WILh6c8oA7KUIgwkGtZ46bc3KkYTApINOGk4i4CiNxAMmWZwQmkSSRsKASdhtDkM4moNtWYjrC53rv3WXrtoz8M0x5nZj9rZZmgWA3Cxo8lH_mV_pFXv7WvTlZmSs_JL-4jWRHQkc8zfo3HmrPFvTnRfGzmbupL7C_PGbd3oMowFE5pqvmELawl6iQ5WZzB_S9QYlSj6ag122VKbTD1ebL22JU40L6fTl9NXsSHv5bHt5Ml26nU4v7mKSbWsvn1X1--6Uf17c0HhyEE6Xbg_E04sDMHXvPeteeTnRE2ri_9wuLOhawwsxgfly80XJPxacBHnlYfJCxsGYoR2hBGOvhyJT8t7IKlFiNSHWv4_F9NS8ducPf6jGVGduRdVbnFH68NXqXzcnekINWbB26tRafaV76e5mPzChz4QkRhLisqgbiWkYgpBs6wBiOpQ73XCp-l13V9OTdHADVjJeXXYdouqT2lUl49iBGrPiYI32-iDNNnf__4jzZn8A6zXw-qyq37Dr6Yh5EvcJYbwrCLVbJJH-5VNgi5QUUB4mCJnkOq0CIp09ZmpWxqSnLbhrwTZYSLAxtRY-yU1rkLZA18Jdw9MK2B_rY1V98nRGpgtTndb5tDWfLlwdXBM5izoPbq3euZVVxtcfEaY2DnhG4Pozot-Q7NlQYvawQLItP1dl2R1ihMYJQABV3Rsr7kvKDVzn4rn2y2v96wOvh7UfnX7vjXA8IgbUDwPEiczLvD7gAduFdWFqquasjTFnYZ9MOHKNWNwf2LI-sYnUWNi996ynXZdrLMpupHlY9k7f7zpR1rh0TTy8VScs1xlrLwZqn2Q-1OJIQr4sZnpfJ36VrZcJHjISUN5JGHLy9HWQus6TV4iJZAa8AAgNEHZh8vQUHnIS1oIHQMJYkAUiAOIGyHcCkjAeEYE-lgwFbvJqdd0x9UnVOGO7sO11_Xr-RldzFrRfzqzenOrOLRgxbc125xayJjkU65Kme6TILhvozk8sRA7VGAFtsN0RCwWWXOX6MGvhiLIY6y5mmhxkY068qim3N-W1Bzjjg-pCP7a8YnMT5ZYSAXL0y8Nyi1sSPEhYxrweE-tM9hits_49lpCw8YgASDfRLQS6utsKZr1sXcxY5jQ-MMc3_mugs5r3Xzzc7qXdqB8l1l3_Ag">
+          <div class="sample-thumb">
+            <img src="/images/sample-2.png" alt="サンプル2：15パズル" />
+          </div>
+          <div class="sample-body">
+            <span class="sample-badge">SAMPLE 2</span>
+            <h3 class="sample-title">サンプル2：15パズル</h3>
+            <p class="sample-desc">盤面をタップしたり十字キーでパネルを動かし、アルファベットを順番通りに並べるゲーム。</p>
+            <span class="sample-cta">開いて遊ぶ →</span>
+          </div>
+        </a>
+        <a class="sample-card" href="./app/#v2.nRZdbxxX9dx77pyzM571Xm8dZzZe7C2yFEXCEtlnGwOl0JaPIBDq7jt9QCIKDwj10btpiNkQbNTYEWlLUhQ5oXKdJWkIzSbu3-B9NPvx1L-Azr0zq03KA-Jl7vmee74vLhsz6h21rDva1oSj3lG29-e0c11TdXh8Le32hv2bo8f_HP6lOzl4n6rZ3p20s5NzPI09rVUAbQrT7udp91Ha_ZuJvejopDfc73-T4tHjP046f_KapjIe9CZXro-eH08O3p_cuvGuofFABBcpSbsP08vP0st30u4nDthLLz_78tntgNLOg7Tzng4we3KoDGa7j7SzlH3-KPvo6mT7dvb0cMNURr2j2au_u8TZk8PRSa8FBdSGpdhD3mVh7D4qRBzkRBxUiJjxQPhytGFJ_ivOXr7h7vgHqEINlFotY4Kg2qBaQLlmyTYYGEPAUtPSKwxNS0sMCwkr1Bg3LVVZOayK9aalU6xWQzS4kLDWqOvLrCPQqmJZ07w_KvVlNkJsWlpkd5xmrcNYq3qNMArcqSKNJWUbpEiFCoWPL_IRVwo-OL4p-Lq-TBABrqiKJUCrctx6fF7kBJ93uN4CHcbBS8p6Krs8Iyu2arO2VrZgM1TVUe8o7Rz7mI3vf5od33pBT3yfvZOPBWmq6DAG9W3YLCvydQgKjEthcZ-4vkw6AqqIswGBOFuACnXFEpEYM7h4ISFFGkly5qN2IWEgjSanwFcoCk1O0VOZKQWV-o672vCDz4YHfVAQXrz0y9HjveFfP4S4XqM4AipHgUXCeZPMwZYAc4l8kQKL8578hgBziXwdecmTvyXAXCJfpK-DbVBIodyxXiMTaeelISN-uFh4ChIKxd02DA0e6XqNJWHaNsiSzcVthBhLXCzGU9l_mxnZiKJQ4WK9RpHUVMVShPq78BN4Db4nXvPFS797ZzzoQUkaQrWBJtu3084-xJPth2m3k3avffnsNtBk_0na2Vc8POhLlxVAW8UeyLWCdcuGktWQTXBWApxw6WzCimru1HSGpdlQLsrSOBiBFopil7hziUiyqtdYemNFXGDiEKjUgKblQHqTiVXTMrP-kWXgvFgZfMcAK6kXpAXboAVaCAE38KuqFUsJBxVLNaaKpTPMm2UVjge98f1PR8-PgSGaIlszscmeHkLVk4f_2kk7X2S7_eF-H-Lhh9tZfzeXcNjdezkWFbmhyKVGabUGPlL1GpvI0JxagzeMclNGYyiJD1yWRZXIhoDRQsLIAdMPE1asGTdDRcPd3dGNARG8Ca8nBNIZ34eisqT83qaA6AeSadkfXhwLd_LxByiS5EMpo4zmVVhE1lVk5LA8QN4ITK340gC9LnNPUq9NnnrMU-_snxYTuaFQlX7xprcTCI-1LjfQaCqhmU8w1ir4-WsXfva68Nq4JMwVTYylzbKyo78_lQE06LWy3YPs5CZoYE9rQfDrS5d-s6UgGu4M0m4v2757HiuWFZVXpKKAyjK0QeOKUPVGmRJQ5le_feeiWx7Kdw5r7ZVehbUSy-yLsyv3ZVG6K-u3EqrSK7T4VkKnaIlOu-gWXFTcmly5nu3cVNzOgdhHOsdeCBkyrJYZX86JdI9hYD6bcMDKncSa2YWLDQf1GlORKsNBUb1fPM96d_ClggVsSrnLXqtJA9AZ1i6UJ73xxx-NPulkVw9He78_r8HvUL9CQdWXGaIAY_Xjb0jevNfoj4LmIoDTQLxssxnM2lSR7PA8DgIXEapM97gnmOnIKQ8P-jNKOVroVT06q4r_h8q6zAe9WuYA3WZq5ftpNh0ha47PJhwxunOODcf1GoeRYjButoRutkRNyyWea0C9xlGkWP1X5poklFlKujJ9iWU7d7PjW6Ah9K8fmSyhf-UIaNYtA1XXpThP2QaVGELfpqV8usdU3iy7yI7uDbJr--dxtqpCT5xc3QWQGaNZhZr9YyDAefXTDQbWeZo1xgIuFlSf6CrWBTz9wl-aDJw9OBn_4-P2zD_-52RDueWn5-jBe9kHD3P07r0c1SoaHvQLQ5XhQX9WWW-EjKr-Nde47B8WLcrzJasl5FCCdMZBMkDPJcLh8Jy0WIn0mmXNxn__Aw">
+          <div class="sample-thumb">
+            <img src="/images/sample-3.png" alt="サンプル3：羊を守れ" />
+          </div>
+          <div class="sample-body">
+            <span class="sample-badge">SAMPLE 3</span>
+            <h3 class="sample-title">サンプル3：羊を守れ</h3>
+            <p class="sample-desc">牧羊犬となり車から羊を守るゲーム。十字キーで移動、Aで吠える。</p>
+            <span class="sample-cta">開いて遊ぶ →</span>
+          </div>
+        </a>
+        </div>
+      </section>
+
+      <section id="specs" class="lp-section" aria-labelledby="specs-heading">
+        <h2 id="specs-heading" class="section-title">仕様</h2>
+        <dl class="spec-list">
+          <div class="spec-row">
+            <dt>画面</dt>
+            <dd>16×16マス（モノクロ2色、1マス 8×8px のドット絵）</dd>
+          </div>
+          <div class="spec-row">
+            <dt>フレームレート</dt>
+            <dd>30 FPS（「画面更新」イベントで経過時間 <code>_dt</code> を参照可能）</dd>
+          </div>
+          <div class="spec-row">
+            <dt>入力</dt>
+            <dd>十字キー（上下左右）＋ A / B ボタン（仮想パッド・PCキーボード両対応）</dd>
+          </div>
+          <div class="spec-row">
+            <dt>コマンド</dt>
+            <dd>イベント系4個・画像系11個・計算系13個・配列系24個・制御系9個。オリジナル（サブルーチン）も定義可能。</dd>
+          </div>
+          <div class="spec-row">
+            <dt>データ構造</dt>
+            <dd>数値・1次元配列・2次元配列、ローカル変数、型付き戻り値</dd>
+          </div>
+          <div class="spec-row">
+            <dt>画像</dt>
+            <dd>内蔵スプライト（英数字・記号含む）＋ 8×8オリジナルドット絵作成</dd>
+          </div>
+          <div class="spec-row">
+            <dt>実行制限</dt>
+            <dd>1イベントあたり最大 20,000 ステップ、オリジナルコマンド入れ子最大 64 段</dd>
+          </div>
+          <div class="spec-row">
+            <dt>URL共有</dt>
+            <dd>圧縮後最大 3,000 B（サーバー保存なし）</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="howto" class="lp-section" aria-labelledby="howto-heading">
+        <h2 id="howto-heading" class="section-title">作って共有する流れ</h2>
+        <ol class="step-list">
+          <li>
+            <h3 class="step-head"><span class="step-num">1.</span><span>組む</span></h3>
+            <p>コマンド一覧からタップして処理を追加し、必要に応じて8×8画像エディタでドット絵を作ります。</p>
+          </li>
+          <li>
+            <h3 class="step-head"><span class="step-num">2.</span><span>試す</span></h3>
+            <p>プレイ画面に切り替えて仮想パッドやキーボードで動かします。変数ウォッチで数値や配列の中身も確認できます。</p>
+          </li>
+          <li>
+            <h3 class="step-head"><span class="step-num">3.</span><span>共有する</span></h3>
+            <p>共有ボタンでURLをコピーすると、そのまま送って遊んでもらえます。ブックマークが保存先にもなります。</p>
+          </li>
+        </ol>
+        <p class="lp-note">
+          長いURL（約2,000文字超）はX（旧Twitter）上でカード表示されないことがあるため、スクリーンショットを添えて投稿すると見やすくなります。
+        </p>
+      </section>
+
+      <!-- 不要であればこのセクションごと削除できます -->
+      <section id="about" class="lp-section" aria-labelledby="about-heading">
+        <h2 id="about-heading" class="section-title">制作の経緯・謝辞</h2>
+        <p class="about-text">
+          電車の移動中などの暇つぶしに、プログラミングがしたいと思いました。<br />
+          Scratchを知って触ってみましたが、ドラッグ操作が多くてスマホだと操作しづらいなと感じました。<br />
+          それなら自分で作っちゃえと作り始めましたが、途中で挫折してしまいました（2024年頃だったと思う）。<br />
+          月日が経ったある日、Qiitaで<a href="https://qiita.com/kitao/items/7fac93e8a7ad6015b0b0" target="_blank" rel="noopener noreferrer">Playload の記事</a>を読みました。<br />
+          そこで、そういえば自分もこういうものを作ろうとしていたなというのを思い出し、AI（Gemini 4 Hydrogen）の力を借りて、もう一度作り始めました。<br />
+          あの頃とは違い、1行もコードを書くことなく、このような形にすることが出来ました。<br />
+          技術の発展は凄いと思いつつも、なんだか寂しさも感じる今日この頃です。
+        </p>
+        <p class="about-text">
+          プロジェクト全体をURLに含めて共有する仕組みは、<a href="https://kitao.dev/playload/" target="_blank" rel="noopener noreferrer">Playload</a> のアイデアをそのまま拝借しています。ありがとうございます。<br />
+          また、私にあの頃の気持ちを思い出させてくれて、本当にありがとうございました。
+        </p>
+      </section>
+    </main>
+
+    <footer class="lp-footer">
+      <div class="footer-links">
+        <a href="./app/">マス目スタジオを開く</a>
+        <a href="https://github.com/DismayChildFIsh/masume-studio" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="./LICENSE">MIT License</a>
+      </div>
+      <p class="footer-copy">© マス目スタジオ</p>
+    </footer>
+  </div>
+</body>
 </html>
