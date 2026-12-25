@@ -1,14 +1,16 @@
-import { generateId, getAvailableVariables } from '../domain/tree-ops.js';
+import { collectNumericFieldPaths, formatEnumMemberRef, formatVarDisplayName, generateId, getAvailableVariables } from '../domain/tree-ops.js';
 import type {
   ArgType,
   ArgValue,
   CommandNode,
   CommandParamSpec,
   ComparisonSymbol,
+  EnumDef,
   GamepadButton,
   OperatorSymbol,
   ParamDef,
   Project,
+  StructDef,
   VarType,
 } from '../domain/types.js';
 import { CommandRegistry } from '../master/commands/index.js';
@@ -63,15 +65,18 @@ export class ParamEditorModal {
   private readonly modalRootEl: HTMLElement;
   private readonly rasterizer: SpriteRasterizer;
   private readonly getCustomSprites: () => readonly CustomSpriteEntry[];
+  private readonly getShowVarTypeNames: () => boolean;
 
   constructor(options: {
     modalRootEl: HTMLElement;
     rasterizer?: SpriteRasterizer;
     getCustomSprites?: () => readonly CustomSpriteEntry[];
+    getShowVarTypeNames?: () => boolean;
   }) {
     this.modalRootEl = options.modalRootEl;
     this.rasterizer = options.rasterizer ?? new SpriteRasterizer();
     this.getCustomSprites = options.getCustomSprites ?? (() => []);
+    this.getShowVarTypeNames = options.getShowVarTypeNames ?? (() => true);
   }
 
   close(): void {
@@ -152,6 +157,9 @@ export class ParamEditorModal {
         project: options.project,
         ancestors: options.ancestors,
         allowedVarTypes: options.paramSpec.allowedVarTypes ?? ['scalar'],
+        requiredStructId: options.paramSpec.requiredStructId,
+        requiredEnumId: options.paramSpec.requiredEnumId,
+        sortKeyStructId: options.paramSpec.sortKeyStructId,
         rejectReadOnly: options.paramSpec.rejectReadOnly === true,
         alphabetOnly: options.paramSpec.alphabetOnly === true,
         selectedSpriteCat,
@@ -196,6 +204,8 @@ export class ParamEditorModal {
   openLocalVarsSettings(options: {
     title: string;
     node: CommandNode;
+    structs?: readonly StructDef[];
+    enums?: readonly EnumDef[];
     onSave: (
       nextLocalVars: readonly ParamDef[],
       nextBuiltinLocalNames?: Readonly<Record<string, string>>,
@@ -289,11 +299,15 @@ export class ParamEditorModal {
 
         const typeSelect = document.createElement('select');
         typeSelect.className = 'var-type-select';
+        const structs = options.structs ?? [];
+        const enums = options.enums ?? [];
         const curType: VarType = item.varType ?? 'scalar';
         for (const [val, label] of [
           ['scalar', '数値'],
           ['array1d', '1次元'],
           ['array2d', '2次元'],
+          ['struct', '構造体'],
+          ['enum', '列挙型'],
         ] as const) {
           const opt = document.createElement('option');
           opt.value = val;
@@ -303,14 +317,120 @@ export class ParamEditorModal {
         }
         typeSelect.addEventListener('change', () => {
           const nextType = typeSelect.value as VarType;
-          localVars[i] = { ...localVars[i], varType: nextType };
+          const prevItem = localVars[i];
+          if (!prevItem) return;
+          if (nextType === 'struct') {
+            const sid =
+              prevItem.structId && structs.some((s) => s.id === prevItem.structId)
+                ? prevItem.structId
+                : structs[0]?.id;
+            const { enumId: _de, ...rest } = prevItem;
+            localVars[i] = { ...rest, varType: nextType, ...(sid ? { structId: sid } : {}) };
+          } else if (nextType === 'enum') {
+            const eid =
+              prevItem.enumId && enums.some((e) => e.id === prevItem.enumId)
+                ? prevItem.enumId
+                : enums[0]?.id;
+            const { structId: _ds, ...rest } = prevItem;
+            localVars[i] = { ...rest, varType: nextType, ...(eid ? { enumId: eid } : {}) };
+          } else if (nextType === 'scalar') {
+            const { structId: _ds, enumId: _de, ...rest } = prevItem;
+            localVars[i] = { ...rest, varType: nextType };
+          } else {
+            localVars[i] = { ...prevItem, varType: nextType };
+          }
+          render();
         });
+
+        const lvExtra: HTMLElement[] = [];
+        if (curType === 'enum') {
+          const eidSel = document.createElement('select');
+          eidSel.className = 'var-type-select';
+          eidSel.disabled = enums.length === 0;
+          if (enums.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '(列挙型なし)';
+            eidSel.appendChild(opt);
+          }
+          for (const e of enums) {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.name.trim() || '(名称未設定)';
+            if (item.enumId === e.id) opt.selected = true;
+            eidSel.appendChild(opt);
+          }
+          eidSel.addEventListener('change', () => {
+            const prevItem = localVars[i];
+            if (!prevItem) return;
+            if (eidSel.value) {
+              localVars[i] = { ...prevItem, enumId: eidSel.value };
+            } else {
+              const { enumId: _de, ...rest } = prevItem;
+              localVars[i] = rest;
+            }
+          });
+          lvExtra.push(eidSel);
+        } else if (curType === 'struct' || curType === 'array1d' || curType === 'array2d') {
+          const allowScalar = curType !== 'struct';
+          const sidSel = document.createElement('select');
+          sidSel.className = 'var-type-select';
+          sidSel.disabled = !allowScalar && structs.length === 0;
+          if (allowScalar) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '数値';
+            if (!item.structId && !item.enumId) opt.selected = true;
+            sidSel.appendChild(opt);
+            for (const e of enums) {
+              const opt = document.createElement('option');
+              opt.value = `e:${e.id}`;
+              opt.textContent = `列挙型: ${e.name.trim() || '(名称未設定)'}`;
+              if (item.enumId === e.id) opt.selected = true;
+              sidSel.appendChild(opt);
+            }
+          } else if (structs.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '(構造体なし)';
+            sidSel.appendChild(opt);
+          }
+          for (const s of structs) {
+            const opt = document.createElement('option');
+            opt.value = allowScalar ? `s:${s.id}` : s.id;
+            opt.textContent = s.name.trim() || '(名称未設定)';
+            if (item.structId === s.id) opt.selected = true;
+            sidSel.appendChild(opt);
+          }
+          sidSel.addEventListener('change', () => {
+            const prevItem = localVars[i];
+            if (!prevItem) return;
+            const val = sidSel.value;
+            if (allowScalar && val.startsWith('e:')) {
+              const { structId: _ds, ...rest } = prevItem;
+              localVars[i] = { ...rest, enumId: val.slice(2) };
+            } else if (allowScalar && val.startsWith('s:')) {
+              const { enumId: _de, ...rest } = prevItem;
+              localVars[i] = { ...rest, structId: val.slice(2) };
+            } else if (allowScalar) {
+              const { structId: _ds, enumId: _de, ...rest } = prevItem;
+              localVars[i] = rest;
+            } else if (val) {
+              localVars[i] = { ...prevItem, structId: val };
+            } else {
+              const { structId: _ds, ...rest } = prevItem;
+              localVars[i] = rest;
+            }
+          });
+          lvExtra.push(sidSel);
+        }
 
         const row = el(
           'div',
           { className: 'var-def-row' },
           nameInput,
           typeSelect,
+          ...lvExtra,
           el(
             'button',
             {
@@ -414,6 +534,8 @@ export class ParamEditorModal {
    */
   openDefineSettings(options: {
     defineNode: CommandNode;
+    structs?: readonly StructDef[];
+    enums?: readonly EnumDef[];
     onSave: (
       nextParams: readonly ParamDef[],
       nextLocalVars: readonly ParamDef[],
@@ -461,11 +583,15 @@ export class ParamEditorModal {
 
         const typeSelect = document.createElement('select');
         typeSelect.className = 'var-type-select';
+        const structs = options.structs ?? [];
+        const enums = options.enums ?? [];
         const curType: VarType = item.varType ?? 'scalar';
         for (const [val, label] of [
           ['scalar', '数値'],
           ['array1d', '1次元'],
           ['array2d', '2次元'],
+          ['struct', '構造体'],
+          ['enum', '列挙型'],
         ] as const) {
           const opt = document.createElement('option');
           opt.value = val;
@@ -475,14 +601,120 @@ export class ParamEditorModal {
         }
         typeSelect.addEventListener('change', () => {
           const nextType = typeSelect.value as VarType;
-          list[i] = { ...list[i], varType: nextType };
+          const prevItem = list[i];
+          if (!prevItem) return;
+          if (nextType === 'struct') {
+            const sid =
+              prevItem.structId && structs.some((s) => s.id === prevItem.structId)
+                ? prevItem.structId
+                : structs[0]?.id;
+            const { enumId: _de, ...rest } = prevItem;
+            list[i] = { ...rest, varType: nextType, ...(sid ? { structId: sid } : {}) };
+          } else if (nextType === 'enum') {
+            const eid =
+              prevItem.enumId && enums.some((e) => e.id === prevItem.enumId)
+                ? prevItem.enumId
+                : enums[0]?.id;
+            const { structId: _ds, ...rest } = prevItem;
+            list[i] = { ...rest, varType: nextType, ...(eid ? { enumId: eid } : {}) };
+          } else if (nextType === 'scalar') {
+            const { structId: _ds, enumId: _de, ...rest } = prevItem;
+            list[i] = { ...rest, varType: nextType };
+          } else {
+            list[i] = { ...prevItem, varType: nextType };
+          }
+          rerender();
         });
+
+        const defExtra: HTMLElement[] = [];
+        if (curType === 'enum') {
+          const eidSel = document.createElement('select');
+          eidSel.className = 'var-type-select';
+          eidSel.disabled = enums.length === 0;
+          if (enums.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '(列挙型なし)';
+            eidSel.appendChild(opt);
+          }
+          for (const e of enums) {
+            const opt = document.createElement('option');
+            opt.value = e.id;
+            opt.textContent = e.name.trim() || '(名称未設定)';
+            if (item.enumId === e.id) opt.selected = true;
+            eidSel.appendChild(opt);
+          }
+          eidSel.addEventListener('change', () => {
+            const prevItem = list[i];
+            if (!prevItem) return;
+            if (eidSel.value) {
+              list[i] = { ...prevItem, enumId: eidSel.value };
+            } else {
+              const { enumId: _de, ...rest } = prevItem;
+              list[i] = rest;
+            }
+          });
+          defExtra.push(eidSel);
+        } else if (curType === 'struct' || curType === 'array1d' || curType === 'array2d') {
+          const allowScalar = curType !== 'struct';
+          const sidSel = document.createElement('select');
+          sidSel.className = 'var-type-select';
+          sidSel.disabled = !allowScalar && structs.length === 0;
+          if (allowScalar) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '数値';
+            if (!item.structId && !item.enumId) opt.selected = true;
+            sidSel.appendChild(opt);
+            for (const e of enums) {
+              const opt = document.createElement('option');
+              opt.value = `e:${e.id}`;
+              opt.textContent = `列挙型: ${e.name.trim() || '(名称未設定)'}`;
+              if (item.enumId === e.id) opt.selected = true;
+              sidSel.appendChild(opt);
+            }
+          } else if (structs.length === 0) {
+            const opt = document.createElement('option');
+            opt.value = '';
+            opt.textContent = '(構造体なし)';
+            sidSel.appendChild(opt);
+          }
+          for (const s of structs) {
+            const opt = document.createElement('option');
+            opt.value = allowScalar ? `s:${s.id}` : s.id;
+            opt.textContent = s.name.trim() || '(名称未設定)';
+            if (item.structId === s.id) opt.selected = true;
+            sidSel.appendChild(opt);
+          }
+          sidSel.addEventListener('change', () => {
+            const prevItem = list[i];
+            if (!prevItem) return;
+            const val = sidSel.value;
+            if (allowScalar && val.startsWith('e:')) {
+              const { structId: _ds, ...rest } = prevItem;
+              list[i] = { ...rest, enumId: val.slice(2) };
+            } else if (allowScalar && val.startsWith('s:')) {
+              const { enumId: _de, ...rest } = prevItem;
+              list[i] = { ...rest, structId: val.slice(2) };
+            } else if (allowScalar) {
+              const { structId: _ds, enumId: _de, ...rest } = prevItem;
+              list[i] = rest;
+            } else if (val) {
+              list[i] = { ...prevItem, structId: val };
+            } else {
+              const { structId: _ds, ...rest } = prevItem;
+              list[i] = rest;
+            }
+          });
+          defExtra.push(sidSel);
+        }
 
         const row = el(
           'div',
           { className: 'var-def-row' },
           nameInput,
           typeSelect,
+          ...defExtra,
           el(
             'button',
             {
@@ -635,6 +867,9 @@ export class ParamEditorModal {
     project: Project;
     ancestors: readonly CommandNode[];
     allowedVarTypes: readonly VarType[];
+    requiredStructId?: string;
+    requiredEnumId?: string;
+    sortKeyStructId?: string;
     rejectReadOnly: boolean;
     alphabetOnly: boolean;
     selectedSpriteCat: string;
@@ -643,6 +878,36 @@ export class ParamEditorModal {
   }): HTMLElement {
     switch (opts.activeType) {
       case 'String': {
+        if (opts.sortKeyStructId) {
+          const keys = collectNumericFieldPaths(opts.project.structs, opts.sortKeyStructId);
+          const wrap = el('div', { className: 'sheet-grid' });
+          if (keys.length === 0) {
+            wrap.appendChild(
+              el(
+                'div',
+                { className: 'empty-hint' },
+                '並べ替えに使える数値メンバがありません。構造体定義に数値メンバを追加してください。',
+              ),
+            );
+            return wrap;
+          }
+          for (const k of keys) {
+            const isCurrent =
+              opts.currentValue?.[0] === 'String' && opts.currentValue[1] === k.path;
+            wrap.appendChild(
+              el(
+                'button',
+                {
+                  className: `cmd-pick-btn${isCurrent ? ' is-selected' : ''}`,
+                  type: 'button',
+                  onClick: () => opts.onCommit(['String', k.path]),
+                },
+                el('span', { className: 'cmd-pick-name' }, k.label),
+              ),
+            );
+          }
+          return wrap;
+        }
         const input = document.createElement('input');
         input.type = 'text';
         input.maxLength = 50;
@@ -743,51 +1008,254 @@ export class ParamEditorModal {
       }
 
       case 'Variable': {
+        const structs = opts.project.structs ?? [];
+        const enums = opts.project.enums ?? [];
         const vars = getAvailableVariables(opts.project, opts.ancestors);
         const allowedVarTypes = opts.allowedVarTypes;
-        const filtered = vars.filter(
-          (v) =>
-            allowedVarTypes.includes(v.varType) &&
-            (!opts.rejectReadOnly || !v.readOnly),
-        );
+        const reqSid = opts.requiredStructId;
+        const reqEid = opts.requiredEnumId;
 
-        const wrap = el('div', { className: 'sheet-grid' });
-        if (filtered.length === 0) {
-          wrap.appendChild(
-            el(
-              'div',
-              { className: 'empty-hint' },
-              '条件に合う変数・配列がありません。「変数」タブやローカル変数設定で追加してください。',
-            ),
-          );
-          return wrap;
-        }
+        const container = el('div', { className: 'sheet-grid' });
+        const curRef = opts.currentValue?.[0] === 'Variable' ? opts.currentValue[1] : '';
 
-        const typeTag = (vt: VarType): string =>
-          vt === 'array1d' ? ' [1次元]' : vt === 'array2d' ? ' [2次元]' : '';
+        const structHasMatchingMember = (
+          structId: string,
+          visited: Set<string> = new Set(),
+        ): boolean => {
+          if (visited.has(structId)) return false;
+          visited.add(structId);
+          const def = structs.find((s) => s.id === structId);
+          if (!def) return false;
+          for (const field of def.fields) {
+            if (
+              allowedVarTypes.includes(field.varType) &&
+              (!reqSid || field.structId === reqSid) &&
+              (!reqEid || field.enumId === reqEid)
+            ) {
+              return true;
+            }
+            if (field.varType === 'struct' && field.structId) {
+              if (structHasMatchingMember(field.structId, visited)) return true;
+            }
+          }
+          return false;
+        };
 
-        for (const v of filtered) {
-          const isCurrent =
-            opts.currentValue?.[0] === 'Variable' &&
-            opts.currentValue[1] === v.id;
-          wrap.appendChild(
+        const renderStructDrill = (
+          rootRef: string,
+          rootLabel: string,
+          structId: string,
+          isReadOnly: boolean,
+          onBack: () => void,
+        ): void => {
+          clearElement(container);
+          container.appendChild(
             el(
               'button',
               {
-                className: `cmd-pick-btn${isCurrent ? ' is-selected' : ''}`,
+                className: 'cmd-pick-btn',
                 type: 'button',
-                onClick: () => opts.onCommit(['Variable', v.id]),
+                onClick: onBack,
               },
-              el('span', { className: 'cmd-pick-name' }, `${v.name}${typeTag(v.varType)}`),
-              el(
-                'span',
-                { className: 'cmd-pick-desc' },
-                `${v.sourceLabel}${v.readOnly ? ' (読取専用)' : ''}`,
-              ),
+              el('span', { className: 'cmd-pick-name' }, '← 戻る'),
+              el('span', { className: 'cmd-pick-desc' }, `${rootLabel} のメンバ一覧`),
             ),
           );
-        }
-        return wrap;
+
+          if (
+            allowedVarTypes.includes('struct') &&
+            (!reqSid || reqSid === structId) &&
+            (!opts.rejectReadOnly || !isReadOnly)
+          ) {
+            container.appendChild(
+              el(
+                'button',
+                {
+                  className: `cmd-pick-btn${curRef === rootRef ? ' is-selected' : ''}`,
+                  type: 'button',
+                  onClick: () => opts.onCommit(['Variable', rootRef]),
+                },
+                el('span', { className: 'cmd-pick-name' }, formatVarDisplayName(rootLabel, 'struct', structs, structId, !this.getShowVarTypeNames())),
+                el('span', { className: 'cmd-pick-desc' }, '構造体全体'),
+              ),
+            );
+          }
+
+          const st = structs.find((s) => s.id === structId);
+          for (const f of st?.fields ?? []) {
+            const fRef = `${rootRef}.${f.id}`;
+            const fLabel = `${rootLabel}.${f.name.trim() || 'メンバ'}`;
+            const matchesSelf =
+              allowedVarTypes.includes(f.varType) &&
+              (!reqSid || f.structId === reqSid) &&
+              (!reqEid || f.enumId === reqEid) &&
+              (!opts.rejectReadOnly || !isReadOnly);
+
+            if (f.varType === 'struct' && f.structId) {
+              const nestedMatchesSelf =
+                allowedVarTypes.includes('struct') &&
+                (!reqSid || f.structId === reqSid) &&
+                (!opts.rejectReadOnly || !isReadOnly);
+              if (!nestedMatchesSelf && !structHasMatchingMember(f.structId)) {
+                continue;
+              }
+              container.appendChild(
+                el(
+                  'button',
+                  {
+                    className: `cmd-pick-btn${curRef === fRef ? ' is-selected' : ''}`,
+                    type: 'button',
+                    onClick: () => {
+                      renderStructDrill(fRef, fLabel, f.structId as string, isReadOnly, () =>
+                        renderStructDrill(rootRef, rootLabel, structId, isReadOnly, onBack),
+                      );
+                    },
+                  },
+                  el('span', { className: 'cmd-pick-name' }, `${formatVarDisplayName(f.name.trim() || 'メンバ', 'struct', structs, f.structId, !this.getShowVarTypeNames())} ▸`),
+                  el('span', { className: 'cmd-pick-desc' }, 'メンバを開く'),
+                ),
+              );
+            } else if (matchesSelf) {
+              container.appendChild(
+                el(
+                  'button',
+                  {
+                    className: `cmd-pick-btn${curRef === fRef ? ' is-selected' : ''}`,
+                    type: 'button',
+                    onClick: () => opts.onCommit(['Variable', fRef]),
+                  },
+                  el('span', { className: 'cmd-pick-name' }, formatVarDisplayName(f.name.trim() || 'メンバ', f.varType, structs, f.structId, !this.getShowVarTypeNames(), enums, f.enumId)),
+                  el('span', { className: 'cmd-pick-desc' }, 'メンバ'),
+                ),
+              );
+            }
+          }
+        };
+
+        const renderTopList = (): void => {
+          clearElement(container);
+          const candidates = vars.filter((v) => {
+            if (opts.rejectReadOnly && v.readOnly) return false;
+            if (v.varType === 'struct' && v.structId) {
+              const matchesSelf =
+                allowedVarTypes.includes('struct') &&
+                (!reqSid || v.structId === reqSid);
+              return matchesSelf || structHasMatchingMember(v.structId);
+            }
+            if (!allowedVarTypes.includes(v.varType)) return false;
+            if (reqSid && v.structId !== reqSid) return false;
+            if (reqEid && v.enumId !== reqEid) return false;
+            return true;
+          });
+
+          const showEnumMembers = !opts.rejectReadOnly && allowedVarTypes.includes('enum') && Boolean(reqEid);
+          const matchingEnumDef = showEnumMembers ? enums.find((e) => e.id === reqEid) : undefined;
+          const enumMembers = matchingEnumDef?.members ?? [];
+
+          if (candidates.length === 0 && enumMembers.length === 0) {
+            container.appendChild(
+              el(
+                'div',
+                { className: 'empty-hint' },
+                '条件に合う変数・配列・構造体がありません。「変数」タブやローカル変数設定で追加してください。',
+              ),
+            );
+            return;
+          }
+
+          const renderEnumDrill = (enumDef: EnumDef, onBack: () => void): void => {
+            const eName = enumDef.name.trim() || '列挙型';
+            clearElement(container);
+            container.appendChild(
+              el(
+                'button',
+                {
+                  className: 'cmd-pick-btn',
+                  type: 'button',
+                  onClick: onBack,
+                },
+                el('span', { className: 'cmd-pick-name' }, '← 戻る'),
+                el('span', { className: 'cmd-pick-desc' }, `${eName} のメンバ一覧`),
+              ),
+            );
+            for (const m of enumDef.members) {
+              const ref = formatEnumMemberRef(enumDef.id, m.id);
+              const mName = m.name.trim() || 'メンバ';
+              container.appendChild(
+                el(
+                  'button',
+                  {
+                    className: `cmd-pick-btn${curRef === ref ? ' is-selected' : ''}`,
+                    type: 'button',
+                    onClick: () => opts.onCommit(['Variable', ref]),
+                  },
+                  el('span', { className: 'cmd-pick-name' }, mName),
+                  el('span', { className: 'cmd-pick-desc' }, `列挙値 (${m.value})`),
+                ),
+              );
+            }
+          };
+
+          if (matchingEnumDef && enumMembers.length > 0) {
+            const eName = matchingEnumDef.name.trim() || '列挙型';
+            const isSelectedInEnum = curRef.startsWith(`enum::${matchingEnumDef.id}.`);
+            container.appendChild(
+              el(
+                'button',
+                {
+                  className: `cmd-pick-btn${isSelectedInEnum ? ' is-selected' : ''}`,
+                  type: 'button',
+                  onClick: () => renderEnumDrill(matchingEnumDef, renderTopList),
+                },
+                el('span', { className: 'cmd-pick-name' }, `${eName} ▸`),
+                el('span', { className: 'cmd-pick-desc' }, '列挙型'),
+              ),
+            );
+          }
+
+          for (const v of candidates) {
+            const isCurrent = curRef === v.id;
+            const isStruct = v.varType === 'struct' && Boolean(v.structId);
+            const displayName = formatVarDisplayName(
+              v.name,
+              v.varType,
+              structs,
+              v.structId,
+              !this.getShowVarTypeNames(),
+              enums,
+              v.enumId,
+            );
+            container.appendChild(
+              el(
+                'button',
+                {
+                  className: `cmd-pick-btn${isCurrent ? ' is-selected' : ''}`,
+                  type: 'button',
+                  onClick: () => {
+                    if (isStruct && v.structId) {
+                      renderStructDrill(v.id, v.name, v.structId, v.readOnly, renderTopList);
+                    } else {
+                      opts.onCommit(['Variable', v.id]);
+                    }
+                  },
+                },
+                el(
+                  'span',
+                  { className: 'cmd-pick-name' },
+                  `${displayName}${isStruct ? ' ▸' : ''}`,
+                ),
+                el(
+                  'span',
+                  { className: 'cmd-pick-desc' },
+                  `${v.sourceLabel}${v.readOnly ? ' (読取専用)' : ''}`,
+                ),
+              ),
+            );
+          }
+        };
+
+        renderTopList();
+        return container;
       }
 
       case 'SortOrder': {

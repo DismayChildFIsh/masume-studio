@@ -1,4 +1,9 @@
-import { findNodeLocation, getAvailableVariables } from '../domain/tree-ops.js';
+import {
+  findNodeLocation,
+  getAvailableVariables,
+  resolveEnumMember,
+  resolveVarRef,
+} from '../domain/tree-ops.js';
 import type {
   ArgValue,
   CommandNode,
@@ -496,6 +501,8 @@ export class EditorView {
             pSpec.optional === true,
             argsDisabled,
             () => this.callbacks.onOpenArgModal(node, i, pSpec, argAncestors),
+            pSpec,
+            argAncestors,
           ),
         );
       }
@@ -522,6 +529,8 @@ export class EditorView {
               argsDisabled,
               () =>
                 this.callbacks.onOpenReturnTargetModal(node, rIdx, ancestors),
+              undefined,
+              ancestors,
             ),
           );
         }
@@ -586,6 +595,8 @@ export class EditorView {
     optional: boolean,
     disabled: boolean,
     onOpen: () => void,
+    paramSpec: CommandParamSpec | undefined,
+    ancestors: readonly CommandNode[],
   ): HTMLButtonElement {
     const isUnset = arg === null;
     const statusClass = isUnset
@@ -610,7 +621,7 @@ export class EditorView {
       this.rasterizer.renderPreviewToCanvas(spriteIconEl, arg[1]);
     }
 
-    const valueText = this.formatArgValue(arg, varMap);
+    const valueText = this.formatArgValue(arg, varMap, paramSpec, ancestors);
     const showText = !(spriteIconEl && !this.showArgumentNames);
 
     return el(
@@ -635,14 +646,44 @@ export class EditorView {
   private formatArgValue(
     arg: ArgValue | null,
     varMap: ReadonlyMap<string, ScopedVariableInfo>,
+    paramSpec?: CommandParamSpec,
+    ancestors: readonly CommandNode[] = [],
   ): string {
     if (!arg) return '未設定';
     switch (arg[0]) {
-      case 'String':
-        return arg[1].trim().length > 0 ? arg[1] : '未設定';
+      case 'String': {
+        const raw = arg[1].trim();
+        if (raw.length === 0) return '未設定';
+        if (paramSpec?.sortKeyStructId) {
+          const structs = this.store.getSnapshot().project.structs ?? [];
+          const parts = raw.split('.');
+          const names: string[] = [];
+          let curStructId: string | undefined = paramSpec.sortKeyStructId;
+          for (const part of parts) {
+            const def = structs.find((s) => s.id === curStructId);
+            const field = def?.fields.find((f) => f.id === part);
+            if (!field) return '不明なメンバ';
+            names.push(field.name.trim() || '(無名)');
+            curStructId = field.structId;
+          }
+          return names.join('.');
+        }
+        return arg[1];
+      }
       case 'Number':
         return String(arg[1]);
       case 'Variable': {
+        const enumResolved = resolveEnumMember(
+          this.store.getSnapshot().project.enums,
+          arg[1],
+        );
+        if (enumResolved) {
+          return `${enumResolved.enumDef.name.trim() || '列挙型'}.${enumResolved.member.name.trim() || 'メンバ'}`;
+        }
+        if (arg[1].includes('.')) {
+          const resolved = resolveVarRef(this.store.getSnapshot().project, ancestors, arg[1]);
+          return resolved ? resolved.displayName : '不明な変数';
+        }
         const v = varMap.get(arg[1]);
         return v ? v.name : '不明な変数';
       }

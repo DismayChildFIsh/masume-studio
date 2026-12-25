@@ -10,13 +10,13 @@ type HelpMainTab = "guide" | "commands" | "specs";
  *
  * 拡張ガイド:
  * 本番のサンプルへ差し替える際は、各オブジェクトの `hash` に共有URLの `#v1.xxxx` を
- * 貼り付ける（または `project` にJSONを記述する）だけで動作します（v2形式 `#v2.` / 旧 `#v1.` 対応）。
+ * 貼り付ける（または `project` にJSONを記述する）だけで動作します。
  */
 export interface SampleProjectDef {
   readonly id: string;
   readonly title: string;
   readonly description: string;
-  /** 共有URLのハッシュ（例: '#v2....' / '#v1....'）。指定されている場合はこちらを優先して読み込みます */
+  /** 共有URLのハッシュ（例: '#v1....'）。指定されている場合はこちらを優先して読み込みます */
   readonly hash?: string;
   /** 組み込みの初期サンプルデータ */
   readonly project: Project;
@@ -41,7 +41,7 @@ export const SAMPLE_PROJECTS: readonly SampleProjectDef[] = [
   },
   {
     id: "sample-save-sheep",
-    title: "サンプル3：羊を守れ",
+    title: "サンプル2：羊を守れ",
     description:
       "牧羊犬となり車から羊を守るゲーム。十字キーで移動、Aで吠える。",
     hash: "#v2.nRZdbxxX9dx77pyzM571Xm8dZzZe7C2yFEXCEtlnGwOl0JaPIBDq7jt9QCIKDwj10btpiNkQbNTYEWlLUhQ5oXKdJWkIzSbu3-B9NPvx1L-Azr0zq03KA-Jl7vmee74vLhsz6h21rDva1oSj3lG29-e0c11TdXh8Le32hv2bo8f_HP6lOzl4n6rZ3p20s5NzPI09rVUAbQrT7udp91Ha_ZuJvejopDfc73-T4tHjP046f_KapjIe9CZXro-eH08O3p_cuvGuofFABBcpSbsP08vP0st30u4nDthLLz_78tntgNLOg7Tzng4we3KoDGa7j7SzlH3-KPvo6mT7dvb0cMNURr2j2au_u8TZk8PRSa8FBdSGpdhD3mVh7D4qRBzkRBxUiJjxQPhytGFJ_ivOXr7h7vgHqEINlFotY4Kg2qBaQLlmyTYYGEPAUtPSKwxNS0sMCwkr1Bg3LVVZOayK9aalU6xWQzS4kLDWqOvLrCPQqmJZ07w_KvVlNkJsWlpkd5xmrcNYq3qNMArcqSKNJWUbpEiFCoWPL_IRVwo-OL4p-Lq-TBABrqiKJUCrctx6fF7kBJ93uN4CHcbBS8p6Krs8Iyu2arO2VrZgM1TVUe8o7Rz7mI3vf5od33pBT3yfvZOPBWmq6DAG9W3YLCvydQgKjEthcZ-4vkw6AqqIswGBOFuACnXFEpEYM7h4ISFFGkly5qN2IWEgjSanwFcoCk1O0VOZKQWV-o672vCDz4YHfVAQXrz0y9HjveFfP4S4XqM4AipHgUXCeZPMwZYAc4l8kQKL8578hgBziXwdecmTvyXAXCJfpK-DbVBIodyxXiMTaeelISN-uFh4ChIKxd02DA0e6XqNJWHaNsiSzcVthBhLXCzGU9l_mxnZiKJQ4WK9RpHUVMVShPq78BN4Db4nXvPFS797ZzzoQUkaQrWBJtu3084-xJPth2m3k3avffnsNtBk_0na2Vc8POhLlxVAW8UeyLWCdcuGktWQTXBWApxw6WzCimru1HSGpdlQLsrSOBiBFopil7hziUiyqtdYemNFXGDiEKjUgKblQHqTiVXTMrP-kWXgvFgZfMcAK6kXpAXboAVaCAE38KuqFUsJBxVLNaaKpTPMm2UVjge98f1PR8-PgSGaIlszscmeHkLVk4f_2kk7X2S7_eF-H-Lhh9tZfzeXcNjdezkWFbmhyKVGabUGPlL1GpvI0JxagzeMclNGYyiJD1yWRZXIhoDRQsLIAdMPE1asGTdDRcPd3dGNARG8Ca8nBNIZ34eisqT83qaA6AeSadkfXhwLd_LxByiS5EMpo4zmVVhE1lVk5LA8QN4ITK340gC9LnNPUq9NnnrMU-_snxYTuaFQlX7xprcTCI-1LjfQaCqhmU8w1ir4-WsXfva68Nq4JMwVTYylzbKyo78_lQE06LWy3YPs5CZoYE9rQfDrS5d-s6UgGu4M0m4v2757HiuWFZVXpKKAyjK0QeOKUPVGmRJQ5le_feeiWx7Kdw5r7ZVehbUSy-yLsyv3ZVG6K-u3EqrSK7T4VkKnaIlOu-gWXFTcmly5nu3cVNzOgdhHOsdeCBkyrJYZX86JdI9hYD6bcMDKncSa2YWLDQf1GlORKsNBUb1fPM96d_ClggVsSrnLXqtJA9AZ1i6UJ73xxx-NPulkVw9He78_r8HvUL9CQdWXGaIAY_Xjb0jevNfoj4LmIoDTQLxssxnM2lSR7PA8DgIXEapM97gnmOnIKQ8P-jNKOVroVT06q4r_h8q6zAe9WuYA3WZq5ftpNh0ha47PJhwxunOODcf1GoeRYjButoRutkRNyyWea0C9xlGkWP1X5poklFlKujJ9iWU7d7PjW6Ah9K8fmSyhf-UIaNYtA1XXpThP2QaVGELfpqV8usdU3iy7yI7uDbJr--dxtqpCT5xc3QWQGaNZhZr9YyDAefXTDQbWeZo1xgIuFlSf6CrWBTz9wl-aDJw9OBn_4-P2zD_-52RDueWn5-jBe9kHD3P07r0c1SoaHvQLQ5XhQX9WWW-EjKr-Nde47B8WLcrzJasl5FCCdMZBMkDPJcLh8Jy0WIn0mmXNxn__Aw",
@@ -57,10 +57,9 @@ const MAIN_TABS: readonly { id: HelpMainTab; label: string }[] = [
 
 const CATEGORY_ORDER: readonly { id: CommandCategory; label: string }[] = [
   { id: "event", label: "イベント (4種)" },
-  { id: "sprite", label: "画像 (11種)" },
-  { id: "calc", label: "計算 (13種)" },
-  { id: "array", label: "配列 (24種)" },
-  { id: "control", label: "制御 (9種)" },
+  { id: "sprite", label: "スプライト (8種)" },
+  { id: "calc", label: "計算 (3種)" },
+  { id: "control", label: "制御 (8種)" },
   { id: "original", label: "オリジナル (1種)" },
 ];
 
@@ -309,54 +308,38 @@ export class HelpModal {
     );
     tipsSec.append(
       this.helpCard(
-        this.hl("変数（数値・配列）："),
+        this.hl("変数："),
         this.hl("変数"),
-        " タブから数値・1次元配列・2次元配列を追加できます。配列は開始時に指定した",
-        this.hl("要素数 / 行数・列数"),
-        "分の 0 で初期化されます。配列同士の代入は値コピーです。",
+        " タブからプロジェクト変数の追加や初期値の設定ができ、",
+        this.hl("列挙型の定義"),
+        "・",
+        this.hl("構造体の定義"),
+        "も管理できます。",
       ),
       this.helpCard(
-        this.hl("オリジナル画像："),
-        this.hl("画像"),
-        " タブの＋ボタンから8×8のドット絵を作成できます。追加した画像は「画像」カテゴリの",
-        this.hl("オリジナル"),
-        "から選んで表示できます。",
+        this.hl("構造体："),
+        this.hl("構造体の定義"),
+        " で複数のメンバ（数値・配列・入れ子の構造体・列挙型）をひとまとめにした型を作れます。プロジェクト変数では1階層目の数値メンバごとに初期値を設定でき、コマンドでは二段階ピッカーでメンバを選択します。",
       ),
       this.helpCard(
-        this.hl("ローカル変数・定義："),
-        "イベント・条件分岐・繰り返しなどのコマンドは、操作バーの ",
-        this.hl("⚙️ 設定"),
-        " からローカル変数を定義できます（",
-        this.hl("繰り返し"),
-        " は条件式の左辺・右辺でも使用可能）。",
+        this.hl("列挙型："),
+        this.hl("列挙型の定義"),
+        " で名前付きの数値定数（メンバ）を定義できます。変数・構造体メンバ・配列要素・定義の引数／戻り値に利用でき、コマンドでは代入（",
+        this.hlMono("="),
+        "）と等価比較（",
+        this.hlMono("=="),
+        " / ",
+        this.hlMono("!="),
+        "）のみ許可されます。",
+      ),
+      this.helpCard(
+        this.hl("定義（サブルーチン）："),
         this.hl("定義"),
-        " コマンドでは引数・ローカル変数・",
-        this.hl("戻り値（名前・型付き）"),
-        " を設定でき、作成した処理は ",
-        this.hl("オリジナル"),
-        " コマンドとして配置できます。",
-      ),
-      this.helpCard(
-        this.hl("回数繰り返し・forEachの添字："),
-        "二重ループでもそれぞれ別の変数として扱えます。区別しにくい場合は ",
+        " コマンドで処理をサブルーチン化でき、作成した処理は ",
+        this.hl("オリジナルコマンド"),
+        " として配置できます。他のコマンドとは異なり、操作バーの ",
         this.hl("⚙️ 設定"),
-        " から ",
-        this.hl("_添字"),
-        " や ",
-        this.hl("_要素"),
-        " の名前を変更できます。",
-      ),
-      this.helpCard(
-        this.hl("変数ウォッチ（プレイ画面）："),
-        "プレイ画面ヘッダーの ",
-        this.hl("👁"),
-        " からゲームを止めずに変数の現在値（配列の中身・表表示を含む）を確認できます。選択した変数は左上にフロート表示され、タイトルバーで",
-        this.hl("移動"),
-        "、右下の ",
-        this.hl("◢"),
-        " で",
-        this.hl("リサイズ"),
-        "でき、はみ出した場合はスクロールできます。",
+        " から引数・ローカル変数・戻り値を設定します。",
       ),
       this.helpCard(
         this.hl("行操作："),
@@ -522,6 +505,40 @@ export class HelpModal {
     );
     body.appendChild(boardSec);
 
+    const dataSec = el("div", { className: "help-section" });
+    dataSec.appendChild(
+      el(
+        "div",
+        { className: "help-section-title" },
+        "データ構造（変数・構造体・列挙型）",
+      ),
+    );
+    dataSec.append(
+      this.helpCard(
+        this.hl("変数の型："),
+        "数値（スカラー）・1次元配列・2次元配列・",
+        this.hl("構造体"),
+        "・",
+        this.hl("列挙型"),
+        "を扱えます。配列の要素にも構造体や列挙型を指定できます。",
+      ),
+      this.helpCard(
+        this.hl("構造体："),
+        "複数のメンバをひとまとめに定義でき、入れ子や1階層目の数値メンバごとの初期値設定に対応しています。",
+      ),
+      this.helpCard(
+        this.hl("列挙型："),
+        "名前付きの数値定数を定義できます（値の重複可）。型チェックにより、コマンドでは代入（",
+        this.hlMono("="),
+        "）と等価比較（",
+        this.hlMono("=="),
+        " / ",
+        this.hlMono("!="),
+        "）のみ許可され、四則演算や大小比較はできません。",
+      ),
+    );
+    body.appendChild(dataSec);
+
     const keySec = el("div", { className: "help-section" });
     keySec.appendChild(
       el(
@@ -574,16 +591,7 @@ export class HelpModal {
         " で停止します。",
       ),
       this.helpCard(
-        "配列の範囲外アクセスや空配列への pop / shift は、",
-        this.hlWarn("実行エラー"),
-        "として停止し、該当コマンドへジャンプできます。",
-      ),
-      this.helpCard(
-        "URL共有（v2形式 ",
-        this.hlMono("#v2."),
-        "・旧 ",
-        this.hlMono("#v1."),
-        " 復元対応）のデータ上限は ",
+        "URL共有のデータ上限は ",
         this.hlMono("3,000 B"),
         " です（超過時は ",
         this.hl("保存（project.json）"),

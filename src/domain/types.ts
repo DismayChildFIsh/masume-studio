@@ -10,7 +10,7 @@
 export type ProjectSchemaVersion = 1;
 
 /** 変数のデータ型 */
-export type VarType = 'scalar' | 'array1d' | 'array2d';
+export type VarType = 'scalar' | 'array1d' | 'array2d' | 'struct' | 'enum';
 
 /** 配列ソートの並び順 */
 export type SortOrder = 'asc' | 'desc';
@@ -49,15 +49,56 @@ export type ArgValue =
   | readonly ['Gamepad', GamepadButton]
   | readonly ['SortOrder', SortOrder];
 
+/** 列挙型のメンバ定義 */
+export interface EnumMemberDef {
+  readonly id: string;
+  readonly name: string;
+  readonly value: number;
+}
+
+/** 列挙型の定義 */
+export interface EnumDef {
+  readonly id: string;
+  readonly name: string;
+  readonly members: readonly EnumMemberDef[];
+}
+
 /** グローバル変数定義 */
+/** 構造体のメンバ定義 */
+export interface StructFieldDef {
+  readonly id: string;
+  readonly name: string;
+  readonly varType: VarType;
+  /** varType が 'struct' または構造体要素の配列の場合の構造体型ID */
+  readonly structId?: string;
+  /** varType が 'enum' または列挙型要素の配列の場合の列挙型ID */
+  readonly enumId?: string;
+  readonly initialLength?: number;
+  readonly initialRows?: number;
+  readonly initialCols?: number;
+}
+
+/** 構造体の型定義 */
+export interface StructDef {
+  readonly id: string;
+  readonly name: string;
+  readonly fields: readonly StructFieldDef[];
+}
+
 export interface Variable {
   readonly id: string;
   readonly name: string;
   readonly varType?: VarType;
+  /** varType が 'struct' または構造体要素の配列の場合の構造体型ID */
+  readonly structId?: string;
+  /** varType が 'enum' または列挙型要素の配列の場合の列挙型ID */
+  readonly enumId?: string;
   readonly initial: number;
   readonly initialLength?: number;
   readonly initialRows?: number;
   readonly initialCols?: number;
+  /** varType が 'struct' のときの1段目数値メンバの初期値マップ（fieldId -> number） */
+  readonly initialFields?: Readonly<Record<string, number>>;
   readonly readOnly: boolean;
 }
 
@@ -66,6 +107,10 @@ export interface ParamDef {
   readonly id: string;
   readonly name: string;
   readonly varType?: VarType;
+  /** varType が 'struct' または構造体要素の配列の場合の構造体型ID */
+  readonly structId?: string;
+  /** varType が 'enum' または列挙型要素の配列の場合の列挙型ID */
+  readonly enumId?: string;
   readonly allowedTypes: readonly ('Number' | 'Variable')[];
 }
 
@@ -187,6 +232,8 @@ export interface CustomSprite {
 export interface Project {
   readonly version: ProjectSchemaVersion;
   readonly variables: readonly Variable[];
+  readonly enums?: readonly EnumDef[];
+  readonly structs?: readonly StructDef[];
   readonly sprites?: readonly CustomSprite[];
   readonly commands: readonly CommandNode[];
 }
@@ -235,6 +282,12 @@ export interface CommandParamSpec {
   readonly allowedTypes: readonly ArgType[];
   /** Variable 選択時に許可する変数型（省略時は ['scalar']） */
   readonly allowedVarTypes?: readonly VarType[];
+  /** Variable 選択時に必須となる構造体型ID（代入・配列操作・引数チェック用） */
+  readonly requiredStructId?: string;
+  /** Variable 選択時に必須となる列挙型ID（代入・比較・配列操作・引数チェック用） */
+  readonly requiredEnumId?: string;
+  /** 指定時、その構造体の数値メンバパスを選ぶソートキー選択UIを表示（array_sort用） */
+  readonly sortKeyStructId?: string;
   /** true の場合、未設定（null）でもエラー・警告にしない */
   readonly optional?: boolean;
   /** true の場合、読取専用変数（readOnly: true）の指定をエラーとする */
@@ -302,6 +355,8 @@ export interface ScopedVariableInfo {
   readonly id: string;
   readonly name: string;
   readonly varType: VarType;
+  readonly structId?: string;
+  readonly enumId?: string;
   readonly readOnly: boolean;
   readonly scope: 'local' | 'global';
   readonly sourceLabel: string;

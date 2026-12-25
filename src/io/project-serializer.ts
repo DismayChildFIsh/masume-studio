@@ -1,4 +1,4 @@
-import { getAvailableVariables } from '../domain/tree-ops.js';
+import { ENUM_REF_PREFIX, getAvailableVariables } from '../domain/tree-ops.js';
 import type {
   ArgValue,
   CommandId,
@@ -52,8 +52,72 @@ function truncateString(value: unknown): string {
 }
 
 function normalizeVarType(value: unknown): VarType | undefined {
-  if (value === 'array1d' || value === 'array2d') return value;
+  if (value === 'array1d' || value === 'array2d' || value === 'struct' || value === 'enum') return value;
   return undefined;
+}
+
+function normalizeEnums(rawList: unknown): readonly import('../domain/types.js').EnumDef[] {
+  if (!Array.isArray(rawList)) return [];
+  const result: import('../domain/types.js').EnumDef[] = [];
+  const seenIds = new Set<string>();
+  for (const item of rawList) {
+    if (!isPlainObject(item)) continue;
+    const id = item['id'];
+    if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const rawMembers = Array.isArray(item['members']) ? item['members'] : [];
+    const members: import('../domain/types.js').EnumMemberDef[] = [];
+    const seenMemberIds = new Set<string>();
+    for (const rm of rawMembers) {
+      if (!isPlainObject(rm)) continue;
+      const mid = rm['id'];
+      if (typeof mid !== 'string' || mid.length === 0 || seenMemberIds.has(mid)) continue;
+      seenMemberIds.add(mid);
+      members.push({
+        id: mid,
+        name: truncateString(rm['name']),
+        value: clampNumber(rm['value']),
+      });
+    }
+    result.push({ id, name: truncateString(item['name']), members });
+  }
+  return result;
+}
+
+function normalizeStructs(rawList: unknown): readonly import('../domain/types.js').StructDef[] {
+  if (!Array.isArray(rawList)) return [];
+  const result: import('../domain/types.js').StructDef[] = [];
+  const seenIds = new Set<string>();
+  for (const item of rawList) {
+    if (!isPlainObject(item)) continue;
+    const id = item['id'];
+    if (typeof id !== 'string' || id.length === 0 || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const rawFields = Array.isArray(item['fields']) ? item['fields'] : [];
+    const fields: import('../domain/types.js').StructFieldDef[] = [];
+    const seenFieldIds = new Set<string>();
+    for (const rf of rawFields) {
+      if (!isPlainObject(rf)) continue;
+      const fid = rf['id'];
+      if (typeof fid !== 'string' || fid.length === 0 || seenFieldIds.has(fid)) continue;
+      seenFieldIds.add(fid);
+      const fType = normalizeVarType(rf['varType']) ?? 'scalar';
+      const fSid = typeof rf['structId'] === 'string' && rf['structId'].length > 0 ? rf['structId'] : undefined;
+      const fEid = typeof rf['enumId'] === 'string' && rf['enumId'].length > 0 ? rf['enumId'] : undefined;
+      fields.push({
+        id: fid,
+        name: truncateString(rf['name']),
+        varType: fType,
+        ...(fSid && (fType === 'struct' || fType === 'array1d' || fType === 'array2d') ? { structId: fSid } : {}),
+        ...(fEid && (fType === 'enum' || fType === 'array1d' || fType === 'array2d') ? { enumId: fEid } : {}),
+        ...(fType === 'array1d' && rf['initialLength'] !== undefined ? { initialLength: clampNonNegInt(rf['initialLength'], 10000) } : {}),
+        ...(fType === 'array2d' && rf['initialRows'] !== undefined ? { initialRows: clampNonNegInt(rf['initialRows'], 1000) } : {}),
+        ...(fType === 'array2d' && rf['initialCols'] !== undefined ? { initialCols: clampNonNegInt(rf['initialCols'], 1000) } : {}),
+      });
+    }
+    result.push({ id, name: truncateString(item['name']), fields });
+  }
+  return result;
 }
 
 /**
@@ -73,10 +137,28 @@ function normalizeVariables(rawList: readonly unknown[]): readonly Variable[] {
 
     seenIds.add(id);
     const varType = normalizeVarType(item['varType']);
+    const structId = typeof item['structId'] === 'string' && item['structId'].length > 0 ? item['structId'] : undefined;
+    const enumId = typeof item['enumId'] === 'string' && item['enumId'].length > 0 ? item['enumId'] : undefined;
+    let initialFields: Record<string, number> | undefined;
+    if (varType === 'struct' && isPlainObject(item['initialFields'])) {
+      const cleaned: Record<string, number> = {};
+      for (const [k, rawVal] of Object.entries(item['initialFields'])) {
+        if (k.length === 0) continue;
+        const val = clampNumber(rawVal);
+        if (!Object.is(val, 0)) {
+          cleaned[k] = val;
+        }
+      }
+      if (Object.keys(cleaned).length > 0) {
+        initialFields = cleaned;
+      }
+    }
     result.push({
       id,
       name: truncateString(item['name']),
       ...(varType ? { varType } : {}),
+      ...(structId && (varType === 'struct' || varType === 'array1d' || varType === 'array2d') ? { structId } : {}),
+      ...(enumId && (varType === 'enum' || varType === 'array1d' || varType === 'array2d') ? { enumId } : {}),
       initial: clampNumber(item['initial']),
       ...(varType === 'array1d'
         ? { initialLength: clampNonNegInt(item['initialLength'], 10000) }
@@ -87,6 +169,7 @@ function normalizeVariables(rawList: readonly unknown[]): readonly Variable[] {
             initialCols: clampNonNegInt(item['initialCols'], 1000),
           }
         : {}),
+      ...(initialFields ? { initialFields } : {}),
       readOnly: item['readOnly'] === true,
     });
   }
@@ -136,10 +219,14 @@ function normalizeDefineParams(rawParams: unknown): readonly ParamDef[] {
 
     seenIds.add(id);
     const varType = normalizeVarType(item['varType']);
+    const structId = typeof item['structId'] === 'string' && item['structId'].length > 0 ? item['structId'] : undefined;
+    const enumId = typeof item['enumId'] === 'string' && item['enumId'].length > 0 ? item['enumId'] : undefined;
     result.push({
       id,
       name: truncateString(item['name']),
       ...(varType ? { varType } : {}),
+      ...(structId && (varType === 'struct' || varType === 'array1d' || varType === 'array2d') ? { structId } : {}),
+      ...(enumId && (varType === 'enum' || varType === 'array1d' || varType === 'array2d') ? { enumId } : {}),
       allowedTypes: ['Number', 'Variable'],
     });
   }
@@ -169,7 +256,12 @@ function normalizeArgTuple(
       return ['Number', clampNumber(rawValue)];
     }
     case 'Variable': {
-      if (typeof rawValue !== 'string' || !validVarIds.has(rawValue)) return null;
+      if (typeof rawValue !== 'string') return null;
+      if (rawValue.startsWith(ENUM_REF_PREFIX)) {
+        return ['Variable', rawValue];
+      }
+      const rootId = rawValue.split('.')[0] ?? '';
+      if (!validVarIds.has(rawValue) && !validVarIds.has(rootId)) return null;
       return ['Variable', rawValue];
     }
     case 'Operator': {
@@ -245,6 +337,8 @@ export function importProjectFromJson(jsonText: string): ImportResult {
     };
   }
 
+  const enums = normalizeEnums(parsed['enums']);
+  const structs = normalizeStructs(parsed['structs']);
   const variables = normalizeVariables(parsed['variables']);
   const sprites = normalizeCustomSprites(parsed['sprites']);
   const validSpriteIds = new Set<string>(sprites.map((s) => s.id));
@@ -266,6 +360,8 @@ export function importProjectFromJson(jsonText: string): ImportResult {
 
   const baseProject: Project = {
     version: 1,
+    ...(enums.length > 0 ? { enums } : {}),
+    ...(structs.length > 0 ? { structs } : {}),
     variables,
     sprites,
     commands: [],
@@ -414,6 +510,8 @@ export function importProjectFromJson(jsonText: string): ImportResult {
     ok: true,
     project: {
       version: 1,
+      ...(enums.length > 0 ? { enums } : {}),
+      ...(structs.length > 0 ? { structs } : {}),
       variables,
       sprites,
       commands: normalizedCommands,

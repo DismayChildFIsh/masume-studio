@@ -1,5 +1,43 @@
-import type { Project, Variable } from '../domain/types.js';
-import type { RuntimeValue } from '../engine/runtime-context.js';
+import type { EnumDef, Project, StructDef, Variable } from '../domain/types.js';
+import { isRuntimeStruct, type RuntimeValue } from '../engine/runtime-context.js';
+
+function formatEnumScalar(
+  val: number,
+  enums: readonly EnumDef[] | undefined,
+  enumId?: string,
+): string {
+  if (enumId && enums) {
+    const en = enums.find((e) => e.id === enumId);
+    const mem = en?.members.find((m) => Object.is(m.value, val));
+    if (mem) {
+      return `${mem.name.trim() || 'メンバ'} (${formatScalar(val)})`;
+    }
+  }
+  return formatScalar(val);
+}
+
+function formatWatchValue(
+  val: RuntimeValue | undefined,
+  structs: readonly StructDef[] | undefined,
+  structId?: string,
+  enums?: readonly EnumDef[] | undefined,
+  enumId?: string,
+): string {
+  if (typeof val === 'number') return formatEnumScalar(val, enums, enumId);
+  if (isRuntimeStruct(val)) {
+    const def = structId ? structs?.find((s) => s.id === structId) : undefined;
+    const entries = Object.entries(val).map(([k, v]) => {
+      const field = def?.fields.find((f) => f.id === k);
+      const label = field ? (field.name.trim() || k) : k;
+      return `${label}: ${formatWatchValue(v, structs, field?.structId, enums, field?.enumId)}`;
+    });
+    return `{${entries.join(', ')}}`;
+  }
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => formatWatchValue(item, structs, structId, enums, enumId)).join(', ')}]`;
+  }
+  return '0';
+}
 import { clearElement, el } from './dom-helpers.js';
 
 function formatScalar(val: number): string {
@@ -78,7 +116,7 @@ export class WatchModal {
         const listEl = el('div', { className: 'watch-list' });
         for (const v of project.variables) {
           const isWatched = watchedIds.has(v.id);
-          const isArray = v.varType === 'array1d' || v.varType === 'array2d';
+          const isArray = v.varType === 'array1d' || v.varType === 'array2d' || v.varType === 'struct';
           const isExpanded = isArray && this.expandedArrayIds.has(v.id);
 
           const eyeBtn = el(
@@ -105,7 +143,9 @@ export class WatchModal {
               ? el('span', { className: 'watch-type-badge' }, '1次元')
               : v.varType === 'array2d'
                 ? el('span', { className: 'watch-type-badge' }, '2次元')
-                : null;
+                : v.varType === 'struct'
+                  ? el('span', { className: 'watch-type-badge' }, '構造体')
+                  : null;
 
           const expandBtn = isArray
             ? el(
@@ -182,11 +222,11 @@ export class WatchModal {
         const val = globals.get(v.id);
         const valEl = valueEls.get(v.id);
         if (valEl) {
-          valEl.textContent = this.formatSummary(v, val);
+          valEl.textContent = this.formatSummary(v, val, project.structs, project.enums);
         }
         const detailEl = detailEls.get(v.id);
         if (detailEl) {
-          this.renderArrayDetail(detailEl, v, val);
+          this.renderArrayDetail(detailEl, v, val, project.structs, project.enums);
         }
       }
     };
@@ -222,13 +262,28 @@ export class WatchModal {
     }
   }
 
-  private formatSummary(v: Variable, val: RuntimeValue | undefined): string {
+  private formatSummary(
+    v: Variable,
+    val: RuntimeValue | undefined,
+    structs: readonly StructDef[] | undefined,
+    enums?: readonly EnumDef[] | undefined,
+  ): string {
+    if (v.varType === 'enum') {
+      return typeof val === 'number' ? formatEnumScalar(val, enums, v.enumId) : '0';
+    }
+    if (v.varType === 'struct') {
+      const stName = v.structId
+        ? (structs?.find((s) => s.id === v.structId)?.name.trim() || '構造体')
+        : '構造体';
+      const count = isRuntimeStruct(val) ? Object.keys(val).length : 0;
+      return `{${stName}: ${count}メンバ}`;
+    }
     if (v.varType === 'array1d') {
-      const arr = Array.isArray(val) ? (val as readonly number[]) : [];
+      const arr = Array.isArray(val) ? val : [];
       return `[長さ: ${arr.length}]`;
     }
     if (v.varType === 'array2d') {
-      const mat = Array.isArray(val) ? (val as readonly (readonly number[])[]) : [];
+      const mat = Array.isArray(val) ? val : [];
       const rows = mat.length;
       const cols = rows > 0 && Array.isArray(mat[0]) ? mat[0].length : 0;
       return `[${rows}×${cols}]`;
@@ -240,10 +295,34 @@ export class WatchModal {
     container: HTMLElement,
     v: Variable,
     val: RuntimeValue | undefined,
+    structs: readonly StructDef[] | undefined,
+    enums?: readonly EnumDef[] | undefined,
   ): void {
     clearElement(container);
+    if (v.varType === 'struct') {
+      if (!isRuntimeStruct(val)) {
+        container.textContent = '{}';
+        return;
+      }
+      const def = v.structId ? structs?.find((s) => s.id === v.structId) : undefined;
+      const table = document.createElement('table');
+      table.className = 'watch-table';
+      const entries = Object.entries(val);
+      for (const [k, fv] of entries) {
+        const field = def?.fields.find((f) => f.id === k);
+        const tr = document.createElement('tr');
+        const th = document.createElement('th');
+        th.textContent = field ? (field.name.trim() || k) : k;
+        const td = document.createElement('td');
+        td.textContent = formatWatchValue(fv, structs, field?.structId, enums, field?.enumId);
+        tr.append(th, td);
+        table.appendChild(tr);
+      }
+      container.appendChild(table);
+      return;
+    }
     if (v.varType === 'array1d') {
-      const arr = Array.isArray(val) ? (val as readonly number[]) : [];
+      const arr = Array.isArray(val) ? val : [];
       if (arr.length === 0) {
         container.textContent = '空の配列 []';
         return;
@@ -259,7 +338,7 @@ export class WatchModal {
         headRow.appendChild(th);
         const td = document.createElement('td');
         const cell = arr[i];
-        td.textContent = typeof cell === 'number' ? formatScalar(cell) : '0';
+        td.textContent = formatWatchValue(cell, structs, v.structId, enums, v.enumId);
         valRow.appendChild(td);
       }
       table.append(headRow, valRow);
@@ -273,7 +352,7 @@ export class WatchModal {
     }
 
     if (v.varType === 'array2d') {
-      const mat = Array.isArray(val) ? (val as readonly (readonly number[])[]) : [];
+      const mat = Array.isArray(val) ? val : [];
       if (mat.length === 0) {
         container.textContent = '空の2次元配列 []';
         return;
@@ -283,12 +362,13 @@ export class WatchModal {
       const rowLimit = Math.min(mat.length, 24);
       for (let r = 0; r < rowLimit; r++) {
         const tr = document.createElement('tr');
-        const rowData = Array.isArray(mat[r]) ? mat[r] : [];
+        const rowVal = mat[r];
+        const rowData = Array.isArray(rowVal) ? rowVal : [];
         const colLimit = Math.min(rowData.length, 24);
         for (let c = 0; c < colLimit; c++) {
           const td = document.createElement('td');
           const cell = rowData[c];
-          td.textContent = typeof cell === 'number' ? formatScalar(cell) : '0';
+          td.textContent = formatWatchValue(cell, structs, v.structId, enums, v.enumId);
           tr.appendChild(td);
         }
         table.appendChild(tr);

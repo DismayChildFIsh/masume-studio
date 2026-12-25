@@ -6,7 +6,7 @@ import {
   type RunnerStatus,
 } from '../engine/game-runner.js';
 import { encodeProjectToHash, MAX_SHARE_BYTES, shareProjectUrl } from '../io/url-share.js';
-import type { RuntimeValue } from '../engine/runtime-context.js';
+import { isRuntimeStruct, type RuntimeValue } from '../engine/runtime-context.js';
 import { CanvasRenderer } from '../renderer/canvas-renderer.js';
 import { clearElement, el } from './dom-helpers.js';
 import { WatchModal } from './watch-modal.js';
@@ -448,27 +448,61 @@ export class PlayView {
   private formatWatchOverlayValue(
     varType: string | undefined,
     val: RuntimeValue | undefined,
+    structId?: string,
+    enumId?: string,
   ): string {
-    const fmt = (n: number): string => {
+    const structs = this.currentProject?.structs;
+    const enums = this.currentProject?.enums;
+    const fmtNum = (n: number): string => {
       if (!Number.isFinite(n)) return String(n);
       return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
     };
+    const fmtEnum = (n: number, eid?: string): string => {
+      if (eid && enums) {
+        const en = enums.find((e) => e.id === eid);
+        const mem = en?.members.find((m) => Object.is(m.value, n));
+        if (mem) return `${mem.name.trim() || 'メンバ'}(${fmtNum(n)})`;
+      }
+      return fmtNum(n);
+    };
+    const fmtAny = (item: RuntimeValue | undefined, sid?: string, eid?: string): string => {
+      if (typeof item === 'number') return fmtEnum(item, eid);
+      if (isRuntimeStruct(item)) {
+        const def = sid ? structs?.find((s) => s.id === sid) : undefined;
+        const parts = Object.entries(item).map(([k, v]) => {
+          const field = def?.fields.find((f) => f.id === k);
+          const label = field ? (field.name.trim() || k) : k;
+          return `${label}:${fmtAny(v, field?.structId, field?.enumId)}`;
+        });
+        return `{${parts.join(',')}}`;
+      }
+      if (Array.isArray(item)) {
+        return `[${item.map((x) => fmtAny(x, sid, eid)).join(',')}]`;
+      }
+      return '0';
+    };
+    if (varType === 'enum') {
+      return typeof val === 'number' ? fmtEnum(val, enumId) : '0';
+    }
+    if (varType === 'struct') {
+      return fmtAny(val, structId);
+    }
     if (varType === 'array1d') {
-      const arr = Array.isArray(val) ? (val as readonly number[]) : [];
-      return `[${arr.map((n) => (typeof n === 'number' ? fmt(n) : '0')).join(',')}]`;
+      const arr = Array.isArray(val) ? val : [];
+      return `[${arr.map((n) => fmtAny(n, structId, enumId)).join(',')}]`;
     }
     if (varType === 'array2d') {
-      const mat = Array.isArray(val) ? (val as readonly (readonly number[])[]) : [];
+      const mat = Array.isArray(val) ? val : [];
       if (mat.length === 0) return '[]';
       return mat
         .map((row) =>
           Array.isArray(row)
-            ? `[${row.map((n) => (typeof n === 'number' ? fmt(n) : '0')).join(',')}]`
+            ? `[${row.map((n) => fmtAny(n, structId)).join(',')}]`
             : '[]',
         )
         .join('\n');
     }
-    return typeof val === 'number' ? fmt(val) : '0';
+    return typeof val === 'number' ? fmtNum(val) : '0';
   }
 
   private renderWatchOverlay(): void {
@@ -518,7 +552,7 @@ export class PlayView {
     for (const v of watchedVars) {
       const valEl = this.watchItemValEls.get(v.id);
       if (!valEl) continue;
-      const nextText = this.formatWatchOverlayValue(v.varType, globals.get(v.id));
+      const nextText = this.formatWatchOverlayValue(v.varType, globals.get(v.id), v.structId, v.enumId);
       if (valEl.textContent !== nextText) {
         valEl.textContent = nextText;
       }

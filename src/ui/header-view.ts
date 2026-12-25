@@ -1,4 +1,4 @@
-import { loadPreferences, saveShowArgumentNames, saveShowButtonNames } from '../io/preferences.js';
+import { loadPreferences, saveShowArgumentNames, saveShowButtonNames, saveShowVarTypeNames } from '../io/preferences.js';
 import { importProjectFromJson, serializeProject } from '../io/project-serializer.js';
 import {
   encodeProjectToHash,
@@ -19,6 +19,7 @@ export interface HeaderViewCallbacks {
   readonly onTabChange: (tab: EditorTabId) => void;
   readonly onToggleArgumentNames: (show: boolean) => void;
   readonly onToggleButtonNames: (show: boolean) => void;
+  readonly onToggleVarTypeNames: (show: boolean) => void;
   readonly onConfirmNewProject: (proceed: () => void) => void;
   readonly onNotifyMessage: (title: string, message: string) => void;
   readonly onOpenHelp: () => void;
@@ -42,6 +43,7 @@ export class HeaderView {
   private activeTab: EditorTabId = 'commands';
   private showArgumentNames: boolean;
   private showButtonNames: boolean;
+  private showVarTypeNames: boolean;
   private isMenuOpen = false;
   private lastByteLength = 0;
   private lastIsOverLimit = false;
@@ -64,6 +66,7 @@ export class HeaderView {
     const prefs = loadPreferences();
     this.showArgumentNames = prefs.showArgumentNames;
     this.showButtonNames = prefs.showButtonNames;
+    this.showVarTypeNames = prefs.showVarTypeNames;
 
     // 非表示のJSONファイル選択入力
     this.fileInputEl = document.createElement('input');
@@ -118,6 +121,10 @@ export class HeaderView {
 
   getShowButtonNames(): boolean {
     return this.showButtonNames;
+  }
+
+  getShowVarTypeNames(): boolean {
+    return this.showVarTypeNames;
   }
 
   private render(snapshot: StoreSnapshot): void {
@@ -405,6 +412,22 @@ export class HeaderView {
         },
         el('span', undefined, '操作ボタン名を省略'),
         createToggleSwitch({ isOn: !this.showButtonNames }),
+      ),
+      el(
+        'button',
+        {
+          className: 'menu-item',
+          type: 'button',
+          onClick: (ev) => {
+            ev.stopPropagation();
+            this.showVarTypeNames = !this.showVarTypeNames;
+            saveShowVarTypeNames(this.showVarTypeNames);
+            this.callbacks.onToggleVarTypeNames(this.showVarTypeNames);
+            this.renderMenu();
+          },
+        },
+        el('span', undefined, '変数型を省略'),
+        createToggleSwitch({ isOn: !this.showVarTypeNames }),
       ),
     );
   }

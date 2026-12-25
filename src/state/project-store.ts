@@ -4,6 +4,8 @@ import {
   collectAncestorIds,
   deleteCommand,
   deleteCustomSprite,
+  deleteEnum,
+  deleteStruct,
   deleteVariable,
   findNodeById,
   findNodeLocation,
@@ -60,6 +62,8 @@ export function createEmptyProject(): Project {
   return {
     version: 1,
     variables: [],
+    enums: [],
+    structs: [],
     sprites: [],
     commands: [],
   };
@@ -222,6 +226,15 @@ export class ProjectStore {
   /** 変数を削除し、全参照を自動リセットします */
   deleteVariableById(variableId: string): void {
     this.dispatch((prev) => deleteVariable(prev, variableId));
+  }
+
+  /** 構造体型を削除し、参照元の型を安全に解除します */
+  deleteEnumById(enumId: string): void {
+    this.dispatch((prev) => deleteEnum(prev, enumId));
+  }
+
+  deleteStructById(structId: string): void {
+    this.dispatch((prev) => deleteStruct(prev, structId));
   }
 
   /** オリジナル画像を削除し、全参照を自動リセットします */

@@ -4,25 +4,70 @@ export const MAX_EXECUTION_STEPS = 20000;
 /** オリジナルコマンド等の最大呼び出しネスト深さ */
 export const MAX_CALL_STACK_DEPTH = 64;
 
-/** 実行時の変数値（数値 / 1次元配列 / 2次元配列） */
-export type RuntimeValue = number | number[] | number[][];
+/** 実行時の構造体インスタンス */
+export interface RuntimeStruct {
+  [fieldId: string]: RuntimeValue;
+}
+
+/** 実行時の変数値（数値 / 1次元・2次元配列 / 構造体） */
+export type RuntimeValue = number | RuntimeValue[] | RuntimeStruct;
+
+export function isRuntimeStruct(val: unknown): val is RuntimeStruct {
+  return typeof val === 'object' && val !== null && !Array.isArray(val);
+}
 
 export function cloneRuntimeValue(val: RuntimeValue): RuntimeValue {
   if (typeof val === 'number') {
     return Number.isFinite(val) ? val : 0;
   }
-  if (val.length === 0) return [];
-  if (Array.isArray(val[0])) {
-    return (val as number[][]).map((row) =>
-      row.map((n) => (Number.isFinite(n) ? n : 0)),
-    );
+  if (Array.isArray(val)) {
+    return val.map((item) => cloneRuntimeValue(item));
   }
-  return (val as number[]).map((n) => (Number.isFinite(n) ? n : 0));
+  if (isRuntimeStruct(val)) {
+    const out: RuntimeStruct = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = cloneRuntimeValue(v);
+    }
+    return out;
+  }
+  return 0;
+}
+
+/**
+ * 数値・構造体・配列の深い同値比較を行います。
+ */
+export function deepEqualRuntimeValue(a: RuntimeValue, b: RuntimeValue): boolean {
+  if (typeof a === 'number' && typeof b === 'number') {
+    return a === b;
+  }
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const ai = a[i];
+      const bi = b[i];
+      if (ai === undefined || bi === undefined) return false;
+      if (!deepEqualRuntimeValue(ai, bi)) return false;
+    }
+    return true;
+  }
+  if (isRuntimeStruct(a) && isRuntimeStruct(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    for (const k of keysA) {
+      if (!(k in b)) return false;
+      const va = a[k];
+      const vb = b[k];
+      if (va === undefined || vb === undefined) return false;
+      if (!deepEqualRuntimeValue(va, vb)) return false;
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
  * 実行時エラー（ステップ上限超過・ネスト上限超過・不正状態）
- * UI側で「該当コマンドを編集」ボタンから原因行へ直接ジャンプできるよう nodeId を保持します。
  */
 export class ExecutionRuntimeError extends Error {
   readonly nodeId: string;
@@ -42,18 +87,13 @@ export class ExecutionAbortedError extends Error {
   }
 }
 
-/** 1つのサブルーチン／イベントスコープを表すフレーム */
 interface ScopeFrame {
   readonly locals: Map<string, RuntimeValue>;
 }
 
 /**
  * 1回のイベント実行における変数スコープ・コールスタック・ステップ数を管理するクラス
- *
- * 設計意図:
- * - グローバル変数（globals）は GameRunner が所有し、全イベントで共有します。
- * - コールスタックとステップ数はイベント実行単位（RuntimeContext）で分離することで、
- *   「開始」と「タップ」など複数イベントが並行して `wait` しても互いのローカル変数が混ざりません。
+ * 構造体メンバは `rootId.fieldId1.fieldId2` 形式のドット区切りパスで解決・更新します。
  */
 export class RuntimeContext {
   private readonly globals: Map<string, RuntimeValue>;
@@ -70,9 +110,6 @@ export class RuntimeContext {
     }
   }
 
-  /**
-   * 実行ステップ数を1加算し、上限（20,000ステップ）を超えた場合は即座に停止エラーを投げます。
-   */
   incrementStep(nodeId: string): void {
     this.stepCount += 1;
     if (this.stepCount > MAX_EXECUTION_STEPS) {
@@ -83,10 +120,6 @@ export class RuntimeContext {
     }
   }
 
-  /**
-   * サブルーチン／コンテナ呼び出し時にローカルスコープを積みます。
-   * ネスト深さが上限（64段階）を超えた場合は即座に停止エラーを投げます。
-   */
   pushScope(locals: ReadonlyMap<string, RuntimeValue>, callerNodeId: string): void {
     if (this.callStack.length >= MAX_CALL_STACK_DEPTH) {
       throw new ExecutionRuntimeError(
@@ -97,14 +130,10 @@ export class RuntimeContext {
     this.callStack.push({ locals: new Map(locals) });
   }
 
-  /** スコープ終了時に現在のローカルスコープを破棄します */
   popScope(): void {
     this.callStack.pop();
   }
 
-  /**
-   * 現在の最上位スコープのローカル変数（ループの添字・要素など）を更新します。
-   */
   setTopScopeLocal(varId: string, val: RuntimeValue): void {
     const top = this.callStack[this.callStack.length - 1];
     if (top) {
@@ -112,61 +141,84 @@ export class RuntimeContext {
     }
   }
 
-  /**
-   * 変数の値（数値または配列）をそのまま解決します。
-   */
-  resolveValue(varId: string): RuntimeValue {
+  private getRootValue(rootId: string): RuntimeValue {
     for (let i = this.callStack.length - 1; i >= 0; i--) {
       const frame = this.callStack[i];
-      if (frame && frame.locals.has(varId)) {
-        return frame.locals.get(varId) ?? 0;
+      if (frame && frame.locals.has(rootId)) {
+        return frame.locals.get(rootId) ?? 0;
       }
     }
-    return this.globals.get(varId) ?? 0;
+    return this.globals.get(rootId) ?? 0;
   }
 
-  /**
-   * 数値変数の値を解決します。未定義や非数値は 0 を返します。
-   */
+  resolveValue(varId: string): RuntimeValue {
+    const dotIdx = varId.indexOf('.');
+    if (dotIdx === -1) {
+      return this.getRootValue(varId);
+    }
+    const parts = varId.split('.');
+    const rootId = parts[0];
+    if (!rootId) return 0;
+    let cur: RuntimeValue = this.getRootValue(rootId);
+    for (let i = 1; i < parts.length; i++) {
+      const key = parts[i];
+      if (!key || !isRuntimeStruct(cur) || !(key in cur)) return 0;
+      cur = cur[key] ?? 0;
+    }
+    return cur;
+  }
+
   resolveVar(varId: string): number {
     const val = this.resolveValue(varId);
     return typeof val === 'number' && Number.isFinite(val) ? val : 0;
   }
 
-  /**
-   * 1次元配列変数の実体参照を取得します。
-   */
-  resolveArray1D(varId: string, nodeId: string): number[] {
+  resolveArray1D(varId: string, nodeId: string): RuntimeValue[] {
     const val = this.resolveValue(varId);
     if (!Array.isArray(val) || (val.length > 0 && Array.isArray(val[0]))) {
       throw new ExecutionRuntimeError('1次元配列ではない変数が指定されました。', nodeId);
     }
-    return val as number[];
+    return val as RuntimeValue[];
   }
 
-  /**
-   * 2次元配列変数の実体参照を取得します。
-   */
-  resolveArray2D(varId: string, nodeId: string): number[][] {
+  resolveArray2D(varId: string, nodeId: string): RuntimeValue[][] {
     const val = this.resolveValue(varId);
     if (!Array.isArray(val) || (val.length > 0 && !Array.isArray(val[0]))) {
       throw new ExecutionRuntimeError('2次元配列ではない変数が指定されました。', nodeId);
     }
-    return val as number[][];
+    return val as RuntimeValue[][];
   }
 
-  /**
-   * 変数へ値を代入します（配列の場合は値コピーを行います）。
-   */
   assignVar(varId: string, value: RuntimeValue): void {
     const safeValue = cloneRuntimeValue(value);
-    for (let i = this.callStack.length - 1; i >= 0; i--) {
-      const frame = this.callStack[i];
-      if (frame && frame.locals.has(varId)) {
-        frame.locals.set(varId, safeValue);
-        return;
+    const dotIdx = varId.indexOf('.');
+    if (dotIdx === -1) {
+      for (let i = this.callStack.length - 1; i >= 0; i--) {
+        const frame = this.callStack[i];
+        if (frame && frame.locals.has(varId)) {
+          frame.locals.set(varId, safeValue);
+          return;
+        }
       }
+      this.globals.set(varId, safeValue);
+      return;
     }
-    this.globals.set(varId, safeValue);
+
+    const parts = varId.split('.');
+    const rootId = parts[0];
+    if (!rootId) return;
+    let cur: RuntimeValue = this.getRootValue(rootId);
+    for (let i = 1; i < parts.length - 1; i++) {
+      const key = parts[i];
+      if (!key || !isRuntimeStruct(cur)) return;
+      if (!(key in cur) || !isRuntimeStruct(cur[key])) {
+        cur[key] = {};
+      }
+      cur = cur[key] as RuntimeStruct;
+    }
+    const lastKey = parts[parts.length - 1];
+    if (lastKey && isRuntimeStruct(cur)) {
+      cur[lastKey] = safeValue;
+    }
   }
 }

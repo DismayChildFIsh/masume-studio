@@ -4,11 +4,16 @@ import type {
   CommandId,
   CommandNode,
   CommandSlots,
+  EnumDef,
+  EnumMemberDef,
   NodeLocation,
   ParamDef,
   Project,
   ScopedVariableInfo,
   SlotKey,
+  StructDef,
+  StructFieldDef,
+  VarType,
   Variable,
 } from './types.js';
 
@@ -56,10 +61,13 @@ export function createCopiedVariable(
     id: `v_${generateId()}`,
     name: nextSequentialVariableName(source.name, existingNames),
     ...(source.varType ? { varType: source.varType } : {}),
+    ...(source.structId ? { structId: source.structId } : {}),
+    ...(source.enumId ? { enumId: source.enumId } : {}),
     initial: source.initial,
     ...(source.initialLength !== undefined ? { initialLength: source.initialLength } : {}),
     ...(source.initialRows !== undefined ? { initialRows: source.initialRows } : {}),
     ...(source.initialCols !== undefined ? { initialCols: source.initialCols } : {}),
+    ...(source.initialFields ? { initialFields: { ...source.initialFields } } : {}),
     readOnly: source.readOnly,
   };
 }
@@ -174,10 +182,28 @@ export function getAvailableVariables(
           if (!seenLocalIds.has(varId)) {
             seenLocalIds.add(varId);
             const rawName = anc.builtinLocalNames?.[lv.id]?.trim() || lv.name;
+            let lvVarType: VarType = 'scalar';
+            let lvStructId: string | undefined;
+            let lvEnumId: string | undefined;
+            if (anc.commandId === 'for_each' && lv.id === 'item') {
+              const arrArg = anc.arguments[0];
+              if (arrArg && arrArg[0] === 'Variable') {
+                const arrRef = resolveVarRef(project, ancestors.slice(0, i), arrArg[1]);
+                if (arrRef?.structId) {
+                  lvVarType = 'struct';
+                  lvStructId = arrRef.structId;
+                } else if (arrRef?.enumId) {
+                  lvVarType = 'enum';
+                  lvEnumId = arrRef.enumId;
+                }
+              }
+            }
             locals.push({
               id: varId,
               name: rawName.startsWith('_') ? rawName : `_${rawName}`,
-              varType: 'scalar',
+              varType: lvVarType,
+              ...(lvStructId ? { structId: lvStructId } : {}),
+              ...(lvEnumId ? { enumId: lvEnumId } : {}),
               readOnly: true,
               scope: 'local',
               sourceLabel: spec.name,
@@ -200,6 +226,8 @@ export function getAvailableVariables(
               id: p.id,
               name: p.name || '引数',
               varType: p.varType ?? 'scalar',
+              ...(p.structId ? { structId: p.structId } : {}),
+              ...(p.enumId ? { enumId: p.enumId } : {}),
               readOnly: false,
               scope: 'local',
               sourceLabel,
@@ -216,6 +244,8 @@ export function getAvailableVariables(
             id: lv.id,
             name: rawName.startsWith('_') ? rawName : `_${rawName}`,
             varType: lv.varType ?? 'scalar',
+            ...(lv.structId ? { structId: lv.structId } : {}),
+            ...(lv.enumId ? { enumId: lv.enumId } : {}),
             readOnly: false,
             scope: 'local',
             sourceLabel,
@@ -229,6 +259,8 @@ export function getAvailableVariables(
     id: v.id,
     name: v.name || '(名称未設定)',
     varType: v.varType ?? 'scalar',
+    ...(v.structId ? { structId: v.structId } : {}),
+    ...(v.enumId ? { enumId: v.enumId } : {}),
     readOnly: v.readOnly,
     scope: 'global',
     sourceLabel: 'プロジェクト変数',
@@ -812,4 +844,408 @@ export function cloneCommandsForPaste(
   };
 
   return sourceNodes.map((n) => cloneRecursive(n, baseValidVarIds));
+}
+// ============================================================================
+// 構造体（StructDef）ユーティリティ・循環参照チェック
+// ============================================================================
+
+/**
+ * 構造体 `parentStructId` のメンバに `candidateChildStructId` を持たせると
+ * 直接・間接の循環参照が発生するかを判定します。
+ */
+export function wouldCreateStructCycle(
+  structs: readonly StructDef[],
+  parentStructId: string,
+  candidateChildStructId: string,
+): boolean {
+  if (parentStructId === candidateChildStructId) return true;
+  const byId = new Map(structs.map((s) => [s.id, s]));
+  const visited = new Set<string>();
+  const stack: string[] = [candidateChildStructId];
+
+  while (stack.length > 0) {
+    const curId = stack.pop();
+    if (!curId || visited.has(curId)) continue;
+    if (curId === parentStructId) return true;
+    visited.add(curId);
+    const cur = byId.get(curId);
+    if (!cur) continue;
+    for (const f of cur.fields) {
+      if (f.structId && !visited.has(f.structId)) {
+        stack.push(f.structId);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * 指定された構造体 `parentStructId` のメンバ型として選択可能な他の構造体一覧を返します
+ * （自分自身および循環参照になる構造体を除外）。
+ */
+export function getAllowedChildStructs(
+  structs: readonly StructDef[],
+  parentStructId: string,
+): readonly StructDef[] {
+  return structs.filter((s) => !wouldCreateStructCycle(structs, parentStructId, s.id));
+}
+
+/**
+ * 変数・引数・メンバの型をUI表示用ラベルに変換します。
+ */
+export function formatVarTypeLabel(
+  varType: VarType | undefined,
+  structs: readonly StructDef[] | undefined,
+  structId?: string,
+  enums?: readonly EnumDef[] | undefined,
+  enumId?: string,
+): string {
+  const vt: VarType = varType ?? 'scalar';
+  const structName = structId
+    ? (structs?.find((s) => s.id === structId)?.name.trim() || '未設定')
+    : undefined;
+  const enumName = enumId
+    ? (enums?.find((e) => e.id === enumId)?.name.trim() || '未設定')
+    : undefined;
+  if (vt === 'enum') {
+    return `列挙型(${enumName ?? '未設定'})`;
+  }
+  if (vt === 'struct') {
+    return `構造体(${structName ?? '未設定'})`;
+  }
+  if (vt === 'array1d') {
+    if (enumName) return `一次元(${enumName})`;
+    return structName ? `一次元(${structName})` : '一次元';
+  }
+  if (vt === 'array2d') {
+    if (enumName) return `二次元(${enumName})`;
+    return structName ? `二次元(${structName})` : '二次元';
+  }
+  return '数値';
+}
+
+/**
+ * 変数選択ダイアログ用の表記を生成します。
+ * compact=false: 変数名[]一次元 / 変数名[][]二次元 / 変数名[]一次元(構造体名) / 変数名{構造体(構造体名)} / 変数名<列挙型(列挙型名)>
+ * compact=true : 変数名[] / 変数名[][] / 変数名[]構造体名 / 変数名{構造体名} / 変数名<列挙型名>
+ */
+export function formatVarDisplayName(
+  name: string,
+  varType: VarType | undefined,
+  structs: readonly StructDef[] | undefined,
+  structId?: string,
+  compact = false,
+  enums?: readonly EnumDef[] | undefined,
+  enumId?: string,
+): string {
+  const vt: VarType = varType ?? 'scalar';
+  const structName = structId
+    ? (structs?.find((s) => s.id === structId)?.name.trim() || '未設定')
+    : undefined;
+  const enumName = enumId
+    ? (enums?.find((e) => e.id === enumId)?.name.trim() || '未設定')
+    : undefined;
+  if (vt === 'array1d') {
+    const elemName = enumName ?? structName;
+    if (compact) return elemName ? `${name}[]${elemName}` : `${name}[]`;
+    return elemName ? `${name}[]一次元(${elemName})` : `${name}[]一次元`;
+  }
+  if (vt === 'array2d') {
+    const elemName = enumName ?? structName;
+    if (compact) return elemName ? `${name}[][]${elemName}` : `${name}[][]`;
+    return elemName ? `${name}[][]二次元(${elemName})` : `${name}[][]二次元`;
+  }
+  if (vt === 'struct') {
+    const sName = structName ?? '未設定';
+    return compact ? `${name}{${sName}}` : `${name}{構造体(${sName})}`;
+  }
+  if (vt === 'enum') {
+    const eName = enumName ?? '未設定';
+    return compact ? `${name}<${eName}>` : `${name}<列挙型(${eName})>`;
+  }
+  return name;
+}
+
+/**
+ * 列挙型を削除し、その型を参照していた変数・メンバ・定義コマンドの型を安全に解除します。
+ */
+export function deleteEnum(project: Project, enumId: string): Project {
+  const prevEnums = project.enums ?? [];
+  const nextEnums: EnumDef[] = prevEnums.filter((e) => e.id !== enumId);
+  if (nextEnums.length === prevEnums.length) return project;
+
+  const nextStructs: StructDef[] = (project.structs ?? []).map((s) => {
+    let fieldChanged = false;
+    const nextFields: StructFieldDef[] = s.fields.map((f) => {
+      if (f.enumId === enumId) {
+        fieldChanged = true;
+        const { enumId: _drop, ...rest } = f;
+        return f.varType === 'enum'
+          ? { ...rest, varType: 'scalar' as const }
+          : rest;
+      }
+      return f;
+    });
+    return fieldChanged ? { ...s, fields: nextFields } : s;
+  });
+
+  const sanitizeParam = (p: ParamDef): ParamDef => {
+    if (p.enumId !== enumId) return p;
+    const { enumId: _drop, ...rest } = p;
+    return p.varType === 'enum' ? { ...rest, varType: 'scalar' as const } : rest;
+  };
+
+  const nextVars = project.variables.map((v) => {
+    if (v.enumId !== enumId) return v;
+    const { enumId: _drop, ...rest } = v;
+    return v.varType === 'enum' ? { ...rest, varType: 'scalar' as const } : rest;
+  });
+
+  const nextCommands = mapAllNodes(project.commands, (cmd) => {
+    const nextParams = cmd.params?.map(sanitizeParam);
+    const nextLocalVars = cmd.localVars?.map(sanitizeParam);
+    const nextReturns = cmd.returns?.map(sanitizeParam);
+    return {
+      ...cmd,
+      ...(nextParams !== undefined ? { params: nextParams } : {}),
+      ...(nextLocalVars !== undefined ? { localVars: nextLocalVars } : {}),
+      ...(nextReturns !== undefined ? { returns: nextReturns } : {}),
+    };
+  });
+
+  return {
+    ...project,
+    enums: nextEnums,
+    structs: nextStructs,
+    variables: nextVars,
+    commands: nextCommands,
+  };
+}
+
+/**
+ * 構造体型を削除し、その型を参照していた変数・メンバ・定義コマンドの型を安全に解除します。
+ */
+export function deleteStruct(project: Project, structId: string): Project {
+  const prevStructs = project.structs ?? [];
+  const nextStructs: StructDef[] = prevStructs
+    .filter((s) => s.id !== structId)
+    .map((s) => {
+      let fieldChanged = false;
+      const nextFields: StructFieldDef[] = s.fields.map((f) => {
+        if (f.structId === structId) {
+          fieldChanged = true;
+          const { structId: _drop, ...rest } = f;
+          return f.varType === 'struct'
+            ? { ...rest, varType: 'scalar' }
+            : rest;
+        }
+        return f;
+      });
+      return fieldChanged ? { ...s, fields: nextFields } : s;
+    });
+
+  if (nextStructs.length === prevStructs.length) return project;
+
+  const sanitizeParam = (p: ParamDef): ParamDef => {
+    if (p.structId !== structId) return p;
+    const { structId: _drop, ...rest } = p;
+    return p.varType === 'struct' ? { ...rest, varType: 'scalar' as const } : rest;
+  };
+
+  const nextVars = project.variables.map((v) => {
+    if (v.structId !== structId) return v;
+    const { structId: _drop, ...rest } = v;
+    return v.varType === 'struct' ? { ...rest, varType: 'scalar' as const } : rest;
+  });
+
+  const nextCommands = mapAllNodes(project.commands, (cmd) => {
+    const nextParams = cmd.params?.map(sanitizeParam);
+    const nextLocalVars = cmd.localVars?.map(sanitizeParam);
+    const nextReturns = cmd.returns?.map(sanitizeParam);
+    return {
+      ...cmd,
+      ...(nextParams !== undefined ? { params: nextParams } : {}),
+      ...(nextLocalVars !== undefined ? { localVars: nextLocalVars } : {}),
+      ...(nextReturns !== undefined ? { returns: nextReturns } : {}),
+    };
+  });
+
+  return {
+    ...project,
+    structs: nextStructs,
+    variables: nextVars,
+    commands: nextCommands,
+  };
+}
+
+/** 変数参照（通常ID または `rootId.fieldId1.fieldId2`）の解決結果 */
+export const ENUM_REF_PREFIX = 'enum::';
+
+export function formatEnumMemberRef(enumId: string, memberId: string): string {
+  return `${ENUM_REF_PREFIX}${enumId}.${memberId}`;
+}
+
+export function parseEnumMemberRef(
+  varRef: string,
+): { readonly enumId: string; readonly memberId: string } | null {
+  if (!varRef.startsWith(ENUM_REF_PREFIX)) return null;
+  const body = varRef.slice(ENUM_REF_PREFIX.length);
+  const dotIdx = body.indexOf('.');
+  if (dotIdx <= 0 || dotIdx >= body.length - 1) return null;
+  return {
+    enumId: body.slice(0, dotIdx),
+    memberId: body.slice(dotIdx + 1),
+  };
+}
+
+export function resolveEnumMember(
+  enums: readonly EnumDef[] | undefined,
+  varRef: string,
+): { readonly enumDef: EnumDef; readonly member: EnumMemberDef } | null {
+  const parsed = parseEnumMemberRef(varRef);
+  if (!parsed || !enums) return null;
+  const enumDef = enums.find((e) => e.id === parsed.enumId);
+  if (!enumDef) return null;
+  const member = enumDef.members.find((m) => m.id === parsed.memberId);
+  if (!member) return null;
+  return { enumDef, member };
+}
+
+export interface ResolvedVarRef {
+  readonly rootId: string;
+  readonly fieldPath: readonly string[];
+  readonly varType: VarType;
+  readonly structId?: string;
+  readonly enumId?: string;
+  readonly readOnly: boolean;
+  readonly displayName: string;
+}
+
+/**
+ * 変数参照文字列（通常ID、構造体メンバパス、または `enum::enumId.memberId`）を解決します。
+ */
+export function resolveVarRef(
+  project: Project,
+  ancestors: readonly CommandNode[],
+  varRef: string,
+): ResolvedVarRef | null {
+  const enumResolved = resolveEnumMember(project.enums, varRef);
+  if (enumResolved) {
+    const eName = enumResolved.enumDef.name.trim() || '列挙型';
+    const mName = enumResolved.member.name.trim() || 'メンバ';
+    return {
+      rootId: varRef,
+      fieldPath: [],
+      varType: 'enum',
+      enumId: enumResolved.enumDef.id,
+      readOnly: true,
+      displayName: `${eName}.${mName}`,
+    };
+  }
+  if (varRef.startsWith(ENUM_REF_PREFIX)) return null;
+
+  const parts = varRef.split('.');
+  const rootId = parts[0];
+  if (!rootId) return null;
+  const fieldPath = parts.slice(1);
+
+  const vars = getAvailableVariables(project, ancestors);
+  const root = vars.find((v) => v.id === rootId);
+  if (!root) return null;
+
+  if (fieldPath.length === 0) {
+    return {
+      rootId,
+      fieldPath,
+      varType: root.varType,
+      ...(root.structId ? { structId: root.structId } : {}),
+      ...(root.enumId ? { enumId: root.enumId } : {}),
+      readOnly: root.readOnly,
+      displayName: root.name,
+    };
+  }
+
+  const structs = project.structs ?? [];
+  let curVarType: VarType = root.varType;
+  let curStructId = root.structId;
+  let curEnumId = root.enumId;
+  const labelParts: string[] = [root.name];
+
+  for (const fieldId of fieldPath) {
+    if (curVarType !== 'struct' || !curStructId) return null;
+    const st = structs.find((s) => s.id === curStructId);
+    if (!st) return null;
+    const f = st.fields.find((item) => item.id === fieldId);
+    if (!f) return null;
+    labelParts.push(f.name.trim() || 'メンバ');
+    curVarType = f.varType;
+    curStructId = f.structId;
+    curEnumId = f.enumId;
+  }
+
+  return {
+    rootId,
+    fieldPath,
+    varType: curVarType,
+    ...(curStructId ? { structId: curStructId } : {}),
+    ...(curEnumId ? { enumId: curEnumId } : {}),
+    readOnly: root.readOnly,
+    displayName: labelParts.join('.'),
+  };
+}
+
+/**
+ * 構造体型の中から、数値型（scalar）のリーフメンバパス一覧を収集します（ソートキー選択用）。
+ */
+export function collectNumericFieldPaths(
+  structs: readonly StructDef[] | undefined,
+  structId: string,
+  maxDepth = 8,
+): readonly { readonly path: string; readonly label: string }[] {
+  if (!structs || maxDepth <= 0) return [];
+  const result: { path: string; label: string }[] = [];
+  const byId = new Map(structs.map((s) => [s.id, s]));
+
+  const walk = (sid: string, prefixPath: string, prefixLabel: string, depth: number): void => {
+    if (depth > maxDepth) return;
+    const st = byId.get(sid);
+    if (!st) return;
+    for (const f of st.fields) {
+      const fPath = prefixPath ? `${prefixPath}.${f.id}` : f.id;
+      const fName = f.name.trim() || 'メンバ';
+      const fLabel = prefixLabel ? `${prefixLabel}.${fName}` : fName;
+      if (f.varType === 'scalar') {
+        result.push({ path: fPath, label: fLabel });
+      } else if (f.varType === 'struct' && f.structId) {
+        walk(f.structId, fPath, fLabel, depth + 1);
+      }
+    }
+  };
+
+  walk(structId, '', '', 0);
+  return result;
+}
+
+/**
+ * ソートキーパス（例: `sf_pos.sf_x`）を構造体定義から表示ラベル（例: `位置.X`）に変換します。
+ */
+export function formatSortKeyLabel(
+  structs: readonly StructDef[] | undefined,
+  structId: string,
+  keyPath: string,
+): string | null {
+  if (!structs || !keyPath) return null;
+  const parts = keyPath.split('.');
+  const labels: string[] = [];
+  let curSid: string | undefined = structId;
+  for (const fid of parts) {
+    if (!curSid) return null;
+    const st = structs.find((s) => s.id === curSid);
+    if (!st) return null;
+    const f = st.fields.find((item) => item.id === fid);
+    if (!f) return null;
+    labels.push(f.name.trim() || 'メンバ');
+    curSid = f.structId;
+  }
+  return labels.join('.');
 }

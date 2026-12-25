@@ -1,11 +1,12 @@
 import { CommandRegistry } from '../master/commands/index.js';
 import { SpriteCatalog } from '../master/sprites/index.js';
-import { getAvailableVariables } from './tree-ops.js';
+import { ENUM_REF_PREFIX, getAvailableVariables, resolveEnumMember } from './tree-ops.js';
 import type {
   ArgType,
   ArgValue,
   CommandNode,
   CommandParamSpec,
+  EnumDef,
   ComparisonSymbol,
   Diagnostic,
   GamepadButton,
@@ -13,6 +14,7 @@ import type {
   ParamDef,
   Project,
   ScopedVariableInfo,
+  StructDef,
   VarType,
 } from './types.js';
 
@@ -110,7 +112,7 @@ export function validateProject(project: Project): readonly Diagnostic[] {
             ? returns.length
             : Math.max(0, Math.floor(defNode.returnCount ?? 0));
           if (returnCount > 0) {
-            validateReturnTargets(node, returns, returnCount, varMap, diagnostics);
+            validateReturnTargets(node, returns, returnCount, varMap, project.structs, project.enums, diagnostics);
           }
         }
       } else if (CommandRegistry.isBuiltinId(node.commandId)) {
@@ -163,12 +165,16 @@ export function validateProject(project: Project): readonly Diagnostic[] {
       // 変数使用状況の記録（引数および戻り値格納先）
       for (const arg of node.arguments) {
         if (arg && arg[0] === 'Variable') {
-          usedVariableIds.add(arg[1]);
+          if (!arg[1].startsWith(ENUM_REF_PREFIX)) {
+            usedVariableIds.add(arg[1].split('.')[0] ?? arg[1]);
+          }
         }
       }
       for (const rt of node.returnTargets ?? []) {
         if (rt && rt[0] === 'Variable') {
-          usedVariableIds.add(rt[1]);
+          if (!rt[1].startsWith(ENUM_REF_PREFIX)) {
+            usedVariableIds.add(rt[1].split('.')[0] ?? rt[1]);
+          }
         }
       }
 
@@ -193,7 +199,28 @@ export function validateProject(project: Project): readonly Diagnostic[] {
         const paramSpec = paramSpecs[i];
         if (!paramSpec) continue;
         const argVal = node.arguments[i] ?? null;
-        validateArgument(node, i, argVal, paramSpec, argVarMap, customSpriteMap, diagnostics);
+        validateArgument(node, i, argVal, paramSpec, argVarMap, project.structs, project.enums, customSpriteMap, diagnostics);
+      }
+
+      // 2.5. 列挙型の比較演算子制限（== / != のみ許可）
+      if (node.commandId === 'if' || node.commandId === 'loop') {
+        const leftArg = node.arguments[0];
+        const cmpArg = node.arguments[1];
+        if (leftArg && leftArg[0] === 'Variable') {
+          const leftInfo = lookupVarInMap(argVarMap, project.structs, leftArg[1], project.enums);
+          if (leftInfo?.varType === 'enum' && cmpArg && cmpArg[0] === 'Comparison') {
+            if (cmpArg[1] !== '==' && cmpArg[1] !== '!=') {
+              diagnostics.push({
+                severity: 'error',
+                nodeId: node.id,
+                commandId: node.commandId,
+                message: '列挙型の比較には「==」または「!=」のみ使用できます。',
+                target: 'arg',
+                argIndex: 1,
+              });
+            }
+          }
+        }
       }
 
       // 3. 子スロットの再帰検証
@@ -380,6 +407,62 @@ export function validateProject(project: Project): readonly Diagnostic[] {
     }
   }
 
+  // 9. 構造体の定義のチェック（メンバなし＝エラー、未使用＝警告）
+  const structs = project.structs ?? [];
+  if (structs.length > 0) {
+    const usedStructIds = new Set<string>();
+    for (const st of structs) {
+      for (const f of st.fields) {
+        if (f.structId && f.structId !== st.id) {
+          usedStructIds.add(f.structId);
+        }
+      }
+    }
+    for (const v of project.variables) {
+      if (v.structId) {
+        usedStructIds.add(v.structId);
+      }
+    }
+    const collectStructRefs = (nodes: readonly CommandNode[]): void => {
+      for (const n of nodes) {
+        for (const list of [n.params, n.localVars, n.returns]) {
+          if (!list) continue;
+          for (const p of list) {
+            if (p.structId) {
+              usedStructIds.add(p.structId);
+            }
+          }
+        }
+        for (const slot of Object.values(n.slots)) {
+          if (slot) collectStructRefs(slot);
+        }
+      }
+    };
+    collectStructRefs(project.commands);
+
+    for (const st of structs) {
+      const stName = st.name.trim() ? st.name : '(名称未設定)';
+      if (st.fields.length === 0) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: '',
+          commandId: 'define',
+          message: `構造体の定義「${stName}」にメンバがありません。`,
+          target: 'variable',
+        });
+      }
+      if (!usedStructIds.has(st.id)) {
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: '',
+          commandId: 'define',
+          message: `構造体の定義「${stName}」はどこからも使用されていません。`,
+          target: 'variable',
+        });
+      }
+    }
+  }
+
   // 7. オリジナル画像名の重複チェック（警告）
   const spriteNameCounts = new Map<string, number>();
   for (const sp of project.sprites ?? []) {
@@ -401,6 +484,63 @@ export function validateProject(project: Project): readonly Diagnostic[] {
     }
   }
 
+  // 6. 列挙型の定義チェック（メンバが空／どこからも未使用）
+  const enums = project.enums ?? [];
+  if (enums.length > 0) {
+    const usedEnumIds = new Set<string>();
+    for (const v of project.variables) {
+      if (v.enumId) usedEnumIds.add(v.enumId);
+    }
+    for (const st of project.structs ?? []) {
+      for (const f of st.fields) {
+        if (f.enumId) usedEnumIds.add(f.enumId);
+      }
+    }
+    const scanEnumRefs = (nodes: readonly CommandNode[]): void => {
+      for (const cmd of nodes) {
+        for (const p of cmd.params ?? []) {
+          if (p.enumId) usedEnumIds.add(p.enumId);
+        }
+        for (const lv of cmd.localVars ?? []) {
+          if (lv.enumId) usedEnumIds.add(lv.enumId);
+        }
+        for (const r of cmd.returns ?? []) {
+          if (r.enumId) usedEnumIds.add(r.enumId);
+        }
+        for (const arg of cmd.arguments) {
+          if (arg && arg[0] === 'Variable') {
+            const er = resolveEnumMember(enums, arg[1]);
+            if (er) usedEnumIds.add(er.enumDef.id);
+          }
+        }
+        if (cmd.slots.body) scanEnumRefs(cmd.slots.body);
+        if (cmd.slots.elseBody) scanEnumRefs(cmd.slots.elseBody);
+      }
+    };
+    scanEnumRefs(project.commands);
+
+    for (const en of enums) {
+      const eName = en.name.trim() || '(名称未設定)';
+      if (en.members.length === 0) {
+        diagnostics.push({
+          severity: 'error',
+          nodeId: '',
+          commandId: 'define',
+          message: `列挙型の定義「${eName}」にメンバがありません。`,
+          target: 'variable',
+        });
+      } else if (!usedEnumIds.has(en.id)) {
+        diagnostics.push({
+          severity: 'warning',
+          nodeId: '',
+          commandId: 'define',
+          message: `列挙型の定義「${eName}」はどこからも使用されていません。`,
+          target: 'variable',
+        });
+      }
+    }
+  }
+
   return diagnostics;
 }
 
@@ -411,11 +551,69 @@ export function hasBlockingErrors(diagnostics: readonly Diagnostic[]): boolean {
   return diagnostics.some((d) => d.severity === 'error');
 }
 
+function lookupVarInMap(
+  varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  structs: readonly StructDef[] | undefined,
+  varRef: string,
+  enums?: readonly EnumDef[] | undefined,
+): ScopedVariableInfo | undefined {
+  const enumResolved = resolveEnumMember(enums, varRef);
+  if (enumResolved) {
+    const eName = enumResolved.enumDef.name.trim() || '列挙型';
+    const mName = enumResolved.member.name.trim() || 'メンバ';
+    return {
+      id: varRef,
+      name: `${eName}.${mName}`,
+      varType: 'enum',
+      enumId: enumResolved.enumDef.id,
+      readOnly: true,
+      scope: 'global',
+      sourceLabel: '列挙型',
+    };
+  }
+  if (varRef.startsWith(ENUM_REF_PREFIX)) return undefined;
+
+  const direct = varMap.get(varRef);
+  if (direct) return direct;
+  if (!varRef.includes('.')) return undefined;
+  const parts = varRef.split('.');
+  const rootId = parts[0];
+  if (!rootId) return undefined;
+  const root = varMap.get(rootId);
+  if (!root) return undefined;
+  let curType: VarType = root.varType;
+  let curStructId: string | undefined = root.structId;
+  let curEnumId: string | undefined = root.enumId;
+  const names: string[] = [root.name];
+  for (let i = 1; i < parts.length; i++) {
+    if (curType !== 'struct' || !curStructId) return undefined;
+    const def = structs?.find((s) => s.id === curStructId);
+    const field = def?.fields.find((f) => f.id === parts[i]);
+    if (!field) return undefined;
+    curType = field.varType;
+    curStructId = field.structId;
+    curEnumId = field.enumId;
+    names.push(field.name.trim() || 'メンバ');
+  }
+  return {
+    id: varRef,
+    name: names.join('.'),
+    varType: curType,
+    ...(curStructId ? { structId: curStructId } : {}),
+    ...(curEnumId ? { enumId: curEnumId } : {}),
+    readOnly: root.readOnly,
+    scope: root.scope,
+    sourceLabel: root.sourceLabel,
+  };
+}
+
 function validateReturnTargets(
   node: CommandNode,
   returns: readonly ParamDef[] | undefined,
   returnCount: number,
   varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  structs: readonly StructDef[] | undefined,
+  enums: readonly EnumDef[] | undefined,
   diagnostics: Diagnostic[],
 ): void {
   const targets = node.returnTargets ?? [];
@@ -423,6 +621,8 @@ function validateReturnTargets(
     scalar: '数値',
     array1d: '1次元配列',
     array2d: '2次元配列',
+    struct: '構造体',
+    enum: '列挙型',
   };
 
   for (let i = 0; i < returnCount; i++) {
@@ -434,7 +634,7 @@ function validateReturnTargets(
       continue;
     }
 
-    const varInfo = varMap.get(target[1]);
+    const varInfo = lookupVarInMap(varMap, structs, target[1], enums);
     if (!varInfo) {
       diagnostics.push({
         severity: 'error',
@@ -468,6 +668,16 @@ function validateReturnTargets(
         target: 'returnTarget',
         argIndex: i,
       });
+    } else if (expectedType === 'enum' && retDef?.enumId && varInfo.enumId !== retDef.enumId) {
+      const reqEnumName = enums?.find((e) => e.id === retDef.enumId)?.name.trim() || '列挙型';
+      diagnostics.push({
+        severity: 'error',
+        nodeId: node.id,
+        commandId: node.commandId,
+        message: `「${retLabel}」の格納先には列挙型「${reqEnumName}」の変数を指定してください。`,
+        target: 'returnTarget',
+        argIndex: i,
+      });
     }
   }
 }
@@ -478,6 +688,8 @@ function validateArgument(
   arg: ArgValue | null,
   spec: CommandParamSpec,
   varMap: ReadonlyMap<string, ScopedVariableInfo>,
+  structs: readonly StructDef[] | undefined,
+  enums: readonly EnumDef[] | undefined,
   customSpriteMap: ReadonlyMap<string, string>,
   diagnostics: Diagnostic[],
 ): void {
@@ -563,7 +775,7 @@ function validateArgument(
     }
 
     case 'Variable': {
-      const varInfo = varMap.get(rawValue);
+      const varInfo = lookupVarInMap(varMap, structs, rawValue, enums);
       const allowedVarTypes: readonly VarType[] = spec.allowedVarTypes ?? ['scalar'];
       if (!varInfo) {
         diagnostics.push({
@@ -576,12 +788,30 @@ function validateArgument(
         });
       } else if (!allowedVarTypes.includes(varInfo.varType)) {
         const typeLabel = (vt: VarType): string =>
-          vt === 'array1d' ? '1次元配列' : vt === 'array2d' ? '2次元配列' : '数値変数';
+          vt === 'array1d'
+            ? '1次元配列'
+            : vt === 'array2d'
+              ? '2次元配列'
+              : vt === 'struct'
+                ? '構造体'
+                : vt === 'enum'
+                  ? '列挙型'
+                  : '数値変数';
         diagnostics.push({
           severity: 'error',
           nodeId: node.id,
           commandId: node.commandId,
           message: `引数「${spec.name}」には${allowedVarTypes.map(typeLabel).join('または')}を指定してください。`,
+          target: 'arg',
+          argIndex,
+        });
+      } else if (spec.requiredEnumId && varInfo.enumId !== spec.requiredEnumId) {
+        const reqEnumName = enums?.find((e) => e.id === spec.requiredEnumId)?.name.trim() || '列挙型';
+        diagnostics.push({
+          severity: 'error',
+          nodeId: node.id,
+          commandId: node.commandId,
+          message: `引数「${spec.name}」には列挙型「${reqEnumName}」の値を指定してください。`,
           target: 'arg',
           argIndex,
         });

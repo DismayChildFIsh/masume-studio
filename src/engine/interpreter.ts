@@ -8,13 +8,17 @@ import type {
   Project,
   SortOrder,
 } from '../domain/types.js';
+import { resolveEnumMember } from '../domain/tree-ops.js';
 import { CommandRegistry } from '../master/commands/index.js';
 import type { BoardState } from './board-state.js';
 import {
   cloneRuntimeValue,
+  deepEqualRuntimeValue,
   ExecutionAbortedError,
   ExecutionRuntimeError,
+  isRuntimeStruct,
   type RuntimeContext,
+  type RuntimeStruct,
   type RuntimeValue,
 } from './runtime-context.js';
 
@@ -60,6 +64,7 @@ export interface InterpreterCallbacks {
  *   コマンドごとの Promise 生成・マイクロタスク待機のオーバーヘッドを排除しています。
  */
 export class CommandInterpreter {
+  private readonly project: Project;
   private readonly board: BoardState;
   private readonly isPaused: () => boolean;
   private readonly onBoardUpdated: () => void;
@@ -68,6 +73,7 @@ export class CommandInterpreter {
   private boardDirty = false;
 
   constructor(callbacks: InterpreterCallbacks) {
+    this.project = callbacks.project;
     this.board = callbacks.board;
     this.isPaused = callbacks.isPaused;
     this.onBoardUpdated = callbacks.onBoardUpdated;
@@ -103,7 +109,11 @@ export class CommandInterpreter {
     for (const lv of localDefs ?? []) {
       map.set(
         lv.id,
-        lv.varType === 'array1d' || lv.varType === 'array2d' ? [] : 0,
+        lv.varType === 'struct'
+          ? this.createDefaultStructValue(lv.structId)
+          : lv.varType === 'array1d' || lv.varType === 'array2d'
+            ? []
+            : 0,
       );
     }
     return map;
@@ -259,7 +269,11 @@ export class CommandInterpreter {
       for (const lv of defNode.localVars ?? []) {
         locals.set(
           lv.id,
-          lv.varType === 'array1d' || lv.varType === 'array2d' ? [] : 0,
+          lv.varType === 'struct'
+            ? this.createDefaultStructValue(lv.structId)
+            : lv.varType === 'array1d' || lv.varType === 'array2d'
+              ? []
+              : 0,
         );
       }
 
@@ -414,7 +428,8 @@ export class CommandInterpreter {
         const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
         const srcArg = node.arguments[1] ?? null;
         if (srcArg && srcArg[0] === 'Variable') {
-          ctx.assignVar(targetId, ctx.resolveValue(srcArg[1]));
+          const enumResolved = resolveEnumMember(this.project.enums, srcArg[1]);
+          ctx.assignVar(targetId, enumResolved ? enumResolved.member.value : ctx.resolveValue(srcArg[1]));
         } else {
           const val = this.evaluateNumberArg(srcArg, ctx, node.id);
           ctx.assignVar(targetId, val);
@@ -569,7 +584,7 @@ export class CommandInterpreter {
         const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
         const arr = ctx.resolveArray1D(arrId, node.id);
         const idx = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
-        const val = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[2] ?? null, ctx, node.id);
         if (idx < 0 || idx >= arr.length) {
           throw new ExecutionRuntimeError(`配列の添字が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
         }
@@ -581,7 +596,7 @@ export class CommandInterpreter {
         const arr = ctx.resolveArray2D(arrId, node.id);
         const r = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
         const c = Math.trunc(this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id));
-        const val = this.evaluateNumberArg(node.arguments[3] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[3] ?? null, ctx, node.id);
         const row = arr[r];
         if (r < 0 || r >= arr.length || !row || c < 0 || c >= row.length) {
           throw new ExecutionRuntimeError(`2次元配列の添字が範囲外です（[${r}][${c}]）。`, node.id);
@@ -625,16 +640,16 @@ export class CommandInterpreter {
       }
       case 'array_find_1d': {
         const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
-        const needle = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const needle = this.evaluateAnyArg(node.arguments[1] ?? null, ctx, node.id);
         const arrId = this.requireVarIdArg(node.arguments[2] ?? null, node.id);
         const arr = ctx.resolveArray1D(arrId, node.id);
-        ctx.assignVar(targetId, arr.indexOf(needle));
+        ctx.assignVar(targetId, arr.findIndex((item) => deepEqualRuntimeValue(item, needle)));
         return;
       }
       case 'array_find_2d': {
         const rowOutId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
         const colOutId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
-        const needle = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const needle = this.evaluateAnyArg(node.arguments[2] ?? null, ctx, node.id);
         const arrId = this.requireVarIdArg(node.arguments[3] ?? null, node.id);
         const arr = ctx.resolveArray2D(arrId, node.id);
         let foundR = -1;
@@ -642,7 +657,7 @@ export class CommandInterpreter {
         for (let r = 0; r < arr.length; r++) {
           const row = arr[r];
           if (!row) continue;
-          const c = row.indexOf(needle);
+          const c = row.findIndex((item) => deepEqualRuntimeValue(item, needle));
           if (c >= 0) {
             foundR = r;
             foundC = c;
@@ -655,7 +670,7 @@ export class CommandInterpreter {
       }
       case 'array_includes': {
         const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
-        const needle = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const needle = this.evaluateAnyArg(node.arguments[1] ?? null, ctx, node.id);
         const arrId = this.requireVarIdArg(node.arguments[2] ?? null, node.id);
         const val = ctx.resolveValue(arrId);
         if (!Array.isArray(val)) {
@@ -663,14 +678,14 @@ export class CommandInterpreter {
         }
         let found = false;
         if (val.length > 0 && Array.isArray(val[0])) {
-          for (const row of val as number[][]) {
-            if (row.includes(needle)) {
+          for (const row of val as RuntimeValue[][]) {
+            if (row.some((item) => deepEqualRuntimeValue(item, needle))) {
               found = true;
               break;
             }
           }
         } else {
-          found = (val as number[]).includes(needle);
+          found = (val as RuntimeValue[]).some((item) => deepEqualRuntimeValue(item, needle));
         }
         ctx.assignVar(targetId, found ? 1 : 0);
         return;
@@ -690,7 +705,7 @@ export class CommandInterpreter {
         if (arr.length >= 10000) {
           throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
         }
-        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[1] ?? null, ctx, node.id);
         arr.push(val);
         return;
       }
@@ -713,7 +728,7 @@ export class CommandInterpreter {
         if (arr.length >= 10000) {
           throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
         }
-        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[1] ?? null, ctx, node.id);
         arr.unshift(val);
         return;
       }
@@ -734,17 +749,25 @@ export class CommandInterpreter {
         const order = this.requireSortOrderArg(node.arguments[0] ?? null, node.id);
         const arrId = this.requireVarIdArg(node.arguments[1] ?? null, node.id);
         const arr = ctx.resolveArray1D(arrId, node.id);
-        if (order === 'asc') {
-          arr.sort((a, b) => a - b);
-        } else {
-          arr.sort((a, b) => b - a);
-        }
+        const keyArg = node.arguments[2];
+        const keyPath = keyArg && keyArg[0] === 'String' ? keyArg[1] : '';
+        arr.sort((a, b) => {
+          const av = this.readNumberByPath(a, keyPath);
+          const bv = this.readNumberByPath(b, keyPath);
+          return order === 'asc' ? av - bv : bv - av;
+        });
         return;
       }
       case 'array_unique': {
         const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
         const arr = ctx.resolveArray1D(arrId, node.id);
-        ctx.assignVar(arrId, [...new Set(arr)]);
+        const unique: RuntimeValue[] = [];
+        for (const item of arr) {
+          if (!unique.some((u) => deepEqualRuntimeValue(u, item))) {
+            unique.push(cloneRuntimeValue(item));
+          }
+        }
+        ctx.assignVar(arrId, unique);
         return;
       }
       case 'array_reverse': {
@@ -770,7 +793,7 @@ export class CommandInterpreter {
           throw new ExecutionRuntimeError('配列の要素数上限（10000）を超えました。', node.id);
         }
         const idx = Math.trunc(this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id));
-        const val = this.evaluateNumberArg(node.arguments[2] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[2] ?? null, ctx, node.id);
         if (idx < 0 || idx > arr.length) {
           throw new ExecutionRuntimeError(`配列の挿入位置が範囲外です（${idx} / 長さ ${arr.length}）。`, node.id);
         }
@@ -779,17 +802,22 @@ export class CommandInterpreter {
       }
       case 'array_fill': {
         const arrId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
-        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        const val = this.evaluateAnyArg(node.arguments[1] ?? null, ctx, node.id);
         const raw = ctx.resolveValue(arrId);
         if (!Array.isArray(raw)) {
           throw new ExecutionRuntimeError('配列ではない変数が指定されました。', node.id);
         }
         if (raw.length > 0 && Array.isArray(raw[0])) {
-          for (const row of raw as number[][]) {
-            row.fill(val);
+          for (const row of raw as RuntimeValue[][]) {
+            for (let c = 0; c < row.length; c++) {
+              row[c] = cloneRuntimeValue(val);
+            }
           }
         } else {
-          (raw as number[]).fill(val);
+          const arr = raw as RuntimeValue[];
+          for (let i = 0; i < arr.length; i++) {
+            arr[i] = cloneRuntimeValue(val);
+          }
         }
         return;
       }
@@ -945,7 +973,8 @@ export class CommandInterpreter {
       case 'return': {
         const values: RuntimeValue[] = node.arguments.map((arg) => {
           if (arg && arg[0] === 'Variable') {
-            return ctx.resolveValue(arg[1]);
+            const enumResolved = resolveEnumMember(this.project.enums, arg[1]);
+            return enumResolved ? enumResolved.member.value : ctx.resolveValue(arg[1]);
           }
           return this.evaluateNumberArg(arg ?? null, ctx, node.id);
         });
@@ -1091,7 +1120,7 @@ export class CommandInterpreter {
   private async continueForEachAsync(
     firstPromise: Promise<void>,
     startIndex: number,
-    snapshot: readonly number[],
+    snapshot: readonly RuntimeValue[],
     node: CommandNode,
     ctx: RuntimeContext,
     signal: AbortSignal,
@@ -1208,6 +1237,8 @@ export class CommandInterpreter {
       return arg[1];
     }
     if (arg[0] === 'Variable') {
+      const enumResolved = resolveEnumMember(this.project.enums, arg[1]);
+      if (enumResolved) return enumResolved.member.value;
       return ctx.resolveVar(arg[1]);
     }
     throw new ExecutionRuntimeError(
@@ -1296,6 +1327,60 @@ export class CommandInterpreter {
         break;
     }
     return Number.isFinite(raw) ? raw : 0;
+  }
+
+  private createDefaultStructValue(structId: string | undefined, depth = 0): RuntimeStruct {
+    const obj: RuntimeStruct = {};
+    if (!structId || depth > 16) return obj;
+    const def = (this.project.structs ?? []).find((s) => s.id === structId);
+    if (!def) return obj;
+    for (const f of def.fields) {
+      if (f.varType === 'scalar') {
+        obj[f.id] = 0;
+      } else if (f.varType === 'struct') {
+        obj[f.id] = this.createDefaultStructValue(f.structId, depth + 1);
+      } else if (f.varType === 'array1d') {
+        const len = Math.max(0, Math.min(1000, Math.trunc(f.initialLength ?? 0)));
+        obj[f.id] = Array.from({ length: len }, () =>
+          f.structId ? this.createDefaultStructValue(f.structId, depth + 1) : 0,
+        );
+      } else if (f.varType === 'array2d') {
+        const rows = Math.max(0, Math.min(100, Math.trunc(f.initialRows ?? 0)));
+        const cols = Math.max(0, Math.min(100, Math.trunc(f.initialCols ?? 0)));
+        obj[f.id] = Array.from({ length: rows }, () =>
+          Array.from({ length: cols }, () =>
+            f.structId ? this.createDefaultStructValue(f.structId, depth + 1) : 0,
+          ),
+        );
+      }
+    }
+    return obj;
+  }
+
+  private evaluateAnyArg(arg: ArgValue | null, ctx: RuntimeContext, nodeId: string): RuntimeValue {
+    if (!arg) {
+      throw new ExecutionRuntimeError('未設定の引数があります。', nodeId);
+    }
+    if (arg[0] === 'Number') {
+      return Number.isFinite(arg[1]) ? arg[1] : 0;
+    }
+    if (arg[0] === 'Variable') {
+      const enumResolved = resolveEnumMember(this.project.enums, arg[1]);
+      if (enumResolved) return enumResolved.member.value;
+      return cloneRuntimeValue(ctx.resolveValue(arg[1]));
+    }
+    throw new ExecutionRuntimeError('数値または変数ではない引数が指定されました。', nodeId);
+  }
+
+  private readNumberByPath(val: RuntimeValue, keyPath: string): number {
+    let cur: RuntimeValue = val;
+    if (keyPath) {
+      for (const part of keyPath.split('.')) {
+        if (!isRuntimeStruct(cur) || !(part in cur)) return 0;
+        cur = cur[part] ?? 0;
+      }
+    }
+    return typeof cur === 'number' && Number.isFinite(cur) ? cur : 0;
   }
 
   private evaluateCondition(node: CommandNode, ctx: RuntimeContext): boolean {

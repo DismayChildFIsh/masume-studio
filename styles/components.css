@@ -1333,3 +1333,45 @@ textarea:focus {
   color: #4ade80;
   white-space: nowrap;
 }
+
+/* 構造体型定義UI（変数タブ） */
+.struct-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.struct-fields-wrap {
+  margin: 4px 0 8px 18px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.struct-field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+}
+
+.struct-field-row .row-tool-btn {
+  padding: 0 7px;
+  min-height: 34px;
+  flex-shrink: 0;
+}

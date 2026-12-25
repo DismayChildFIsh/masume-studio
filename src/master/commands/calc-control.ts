@@ -14,7 +14,7 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
       {
         name: '代入先',
         allowedTypes: ['Variable'],
-        allowedVarTypes: ['scalar', 'array1d', 'array2d'],
+        allowedVarTypes: ['scalar', 'array1d', 'array2d', 'struct'],
         rejectReadOnly: true,
       },
       { name: '代入元', allowedTypes: ['Number', 'Variable'] },

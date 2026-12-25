@@ -6,6 +6,7 @@ import {
   ExecutionRuntimeError,
   RuntimeContext,
   type RuntimeValue,
+  type RuntimeStruct,
 } from './runtime-context.js';
 
 /** ゲーム実行状態 */
@@ -76,17 +77,66 @@ export class GameRunner {
 
     this.project = project;
     this.board = new BoardState();
+    const structs = project.structs ?? [];
+    const makeDefaultStruct = (
+      sid: string | undefined,
+      depth = 0,
+      initialFields?: Readonly<Record<string, number>>,
+    ): RuntimeStruct => {
+      const obj: RuntimeStruct = {};
+      if (!sid || depth > 16) return obj;
+      const def = structs.find((s) => s.id === sid);
+      if (!def) return obj;
+      for (const f of def.fields) {
+        if (f.varType === 'scalar') {
+          const initVal = depth === 0 && initialFields ? initialFields[f.id] : undefined;
+          obj[f.id] = typeof initVal === 'number' && Number.isFinite(initVal) ? initVal : 0;
+        } else if (f.varType === 'struct') {
+          obj[f.id] = makeDefaultStruct(f.structId, depth + 1);
+        } else if (f.varType === 'array1d') {
+          const flen = Math.max(0, Math.min(1000, Math.trunc(f.initialLength ?? 0)));
+          obj[f.id] = Array.from({ length: flen }, () =>
+            f.structId ? makeDefaultStruct(f.structId, depth + 1) : 0,
+          );
+        } else if (f.varType === 'array2d') {
+          const frows = Math.max(0, Math.min(100, Math.trunc(f.initialRows ?? 0)));
+          const fcols = Math.max(0, Math.min(100, Math.trunc(f.initialCols ?? 0)));
+          obj[f.id] = Array.from({ length: frows }, () =>
+            Array.from({ length: fcols }, () =>
+              f.structId ? makeDefaultStruct(f.structId, depth + 1) : 0,
+            ),
+          );
+        }
+      }
+      return obj;
+    };
+
     this.globals = new Map(
       project.variables.map((v): [string, RuntimeValue] => {
+        if (v.varType === 'struct') {
+          return [v.id, makeDefaultStruct(v.structId, 0, v.initialFields)];
+        }
         if (v.varType === 'array1d') {
           const len = Math.max(0, Math.min(10000, Math.trunc(v.initialLength ?? 0)));
-          return [v.id, new Array<number>(len).fill(0)];
+          return [
+            v.id,
+            Array.from({ length: len }, () =>
+              v.structId ? makeDefaultStruct(v.structId) : 0,
+            ),
+          ];
         }
         if (v.varType === 'array2d') {
           const rows = Math.max(0, Math.min(1000, Math.trunc(v.initialRows ?? 0)));
           const rawCols = Math.max(0, Math.min(1000, Math.trunc(v.initialCols ?? 0)));
           const cols = rows > 0 && rows * rawCols > 10000 ? Math.floor(10000 / rows) : rawCols;
-          return [v.id, Array.from({ length: rows }, () => new Array<number>(cols).fill(0))];
+          return [
+            v.id,
+            Array.from({ length: rows }, () =>
+              Array.from({ length: cols }, () =>
+                v.structId ? makeDefaultStruct(v.structId) : 0,
+              ),
+            ),
+          ];
         }
         return [v.id, v.initial];
       }),

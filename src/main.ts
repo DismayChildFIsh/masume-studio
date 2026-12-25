@@ -176,10 +176,12 @@ async function bootstrap(): Promise<void> {
       spriteManagerView.scrollToAndSelectSprite(sprite.id);
     },
   });
+  let showVarTypeNames = true;
   const paramModal = new ParamEditorModal({
     modalRootEl,
     rasterizer,
     getCustomSprites: () => store.getSnapshot().project.sprites ?? [],
+    getShowVarTypeNames: () => showVarTypeNames,
   });
 
   const tabPanels: Record<EditorTabId, HTMLElement> = {
@@ -307,6 +309,8 @@ async function bootstrap(): Promise<void> {
       onOpenDefineModal: (defineNode) => {
         paramModal.openDefineSettings({
           defineNode,
+          structs: store.getSnapshot().project.structs ?? [],
+          enums: store.getSnapshot().project.enums ?? [],
           onSave: (nextParams, nextLocalVars, nextReturns) => {
             store.updateDefine(
               defineNode.id,
@@ -324,6 +328,8 @@ async function bootstrap(): Promise<void> {
         paramModal.openLocalVarsSettings({
           title,
           node: containerNode,
+          structs: store.getSnapshot().project.structs ?? [],
+          enums: store.getSnapshot().project.enums ?? [],
           onSave: (nextLocalVars, nextBuiltinLocalNames) => {
             store.updateContainerLocalVars(
               containerNode.id,
@@ -352,6 +358,9 @@ async function bootstrap(): Promise<void> {
       onToggleButtonNames: (show) => {
         editorView.setShowButtonNames(show);
       },
+      onToggleVarTypeNames: (show) => {
+        showVarTypeNames = show;
+      },
       onConfirmNewProject: (proceed) => {
         helpModal.openConfirm(
           '新規プロジェクト作成',
@@ -368,6 +377,7 @@ async function bootstrap(): Promise<void> {
 
   editorView.setShowArgumentNames(headerView.getShowArgumentNames());
   editorView.setShowButtonNames(headerView.getShowButtonNames());
+  showVarTypeNames = headerView.getShowVarTypeNames();
 
   playView = new PlayView({
     screenEl: playScreenEl,

@@ -1,4 +1,4 @@
-import { generateId } from '../domain/tree-ops.js';
+import { formatEnumMemberRef, generateId, parseEnumMemberRef } from '../domain/tree-ops.js';
 import type {
   ArgValue,
   BuiltinCommandId,
@@ -7,11 +7,15 @@ import type {
   CommandSlots,
   ComparisonSymbol,
   CustomSprite,
+  EnumDef,
+  EnumMemberDef,
   GamepadButton,
   OperatorSymbol,
   ParamDef,
   Project,
   SortOrder,
+  StructDef,
+  StructFieldDef,
   Variable,
   VarType,
 } from '../domain/types.js';
@@ -77,7 +81,7 @@ const V1_GAMEPADS: readonly GamepadButton[] = [
 ];
 const V1_PRESET_SPRITES: readonly string[] = ['alien', 'smile', 'square'];
 
-const V2_VERSION = 3;
+const V2_VERSION = 6;
 const V2_BUILTIN_IDS: readonly BuiltinCommandId[] = [
   'start', 'tap', 'gamepad', 'update',
   'show', 'delete', 'clear', 'clear_rect', 'rotate', 'flip_x', 'flip_y', 'scale', 'invert', 'show_number', 'show_text',
@@ -1166,13 +1170,16 @@ const V2_ARG_CMP = 10;
 const V2_ARG_SPRITE = 11;
 const V2_ARG_GAMEPAD = 12;
 const V2_ARG_SORT = 13;
+const V2_ARG_STRUCT_PATH = 14;
+const V2_ARG_STRUCT_KEY = 15;
+const V2_ARG_ENUM_MEMBER = 16;
 
 function encodeVarTypeByte(vt: VarType | undefined): number {
-  return vt === 'array1d' ? 1 : vt === 'array2d' ? 2 : 0;
+  return vt === 'array1d' ? 1 : vt === 'array2d' ? 2 : vt === 'struct' ? 3 : vt === 'enum' ? 4 : 0;
 }
 
 function decodeVarTypeByte(b: number): VarType | undefined {
-  return b === 1 ? 'array1d' : b === 2 ? 'array2d' : undefined;
+  return b === 1 ? 'array1d' : b === 2 ? 'array2d' : b === 3 ? 'struct' : b === 4 ? 'enum' : undefined;
 }
 
 export function packProjectV2(project: Project): Uint8Array {
@@ -1185,6 +1192,25 @@ export function packProjectV2(project: Project): Uint8Array {
 
   const w = new BinaryWriter();
   w.writeByte(V2_VERSION);
+
+  // 0. 構造体の定義一覧（V2_VERSION >= 4）
+  const structs = project.structs ?? [];
+  const structIndexMap = new Map<string, number>();
+  const fieldLocMap = new Map<string, readonly [number, number]>();
+  for (let si = 0; si < structs.length; si++) {
+    const st = structs[si];
+    if (!st) continue;
+    structIndexMap.set(st.id, si);
+    for (let fi = 0; fi < st.fields.length; fi++) {
+      const f = st.fields[fi];
+      if (f) fieldLocMap.set(f.id, [si, fi]);
+    }
+  }
+  const encodeStructIdx = (sid: string | undefined): number => {
+    if (!sid) return 0;
+    const idx = structIndexMap.get(sid);
+    return idx !== undefined ? idx + 1 : 0;
+  };
 
   // 1. 変数一覧
   const globalIndexMap = new Map<string, number>();
@@ -1214,7 +1240,7 @@ export function packProjectV2(project: Project): Uint8Array {
       (isPositiveZero ? 2 : 0) |
       (isSafeZigzagInt ? 4 : 0) |
       (isFloat32 ? 8 : 0) |
-      (v.varType === 'array1d' ? 16 : v.varType === 'array2d' ? 32 : 0);
+      (v.varType === 'array1d' ? 16 : v.varType === 'array2d' ? 32 : v.varType === 'struct' ? 48 : v.varType === 'enum' ? 64 : 0);
     w.writeByte(flags);
     w.writeString(v.name);
     if (!isPositiveZero) {
@@ -1224,9 +1250,13 @@ export function packProjectV2(project: Project): Uint8Array {
     }
     if (v.varType === 'array1d') {
       w.writeVarint(Math.max(0, Math.min(10000, Math.trunc(v.initialLength ?? 0))));
+      w.writeVarint(encodeStructIdx(v.structId));
     } else if (v.varType === 'array2d') {
       w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(v.initialRows ?? 0))));
       w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(v.initialCols ?? 0))));
+      w.writeVarint(encodeStructIdx(v.structId));
+    } else if (v.varType === 'struct') {
+      w.writeVarint(encodeStructIdx(v.structId));
     }
   }
 
@@ -1260,12 +1290,156 @@ export function packProjectV2(project: Project): Uint8Array {
     }
   }
 
+  // 3.5. 構造体の定義テーブル（V2_VERSION >= 4）
+  w.writeVarint(structs.length);
+  for (const st of structs) {
+    w.writeString(st.name);
+    w.writeVarint(st.fields.length);
+    for (const f of st.fields) {
+      w.writeByte(encodeVarTypeByte(f.varType));
+      w.writeString(f.name);
+      if (f.varType === 'struct' || f.varType === 'array1d' || f.varType === 'array2d') {
+        w.writeVarint(encodeStructIdx(f.structId));
+      }
+      if (f.varType === 'array1d') {
+        w.writeVarint(Math.max(0, Math.min(10000, Math.trunc(f.initialLength ?? 0))));
+      } else if (f.varType === 'array2d') {
+        w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(f.initialRows ?? 0))));
+        w.writeVarint(Math.max(0, Math.min(1000, Math.trunc(f.initialCols ?? 0))));
+      }
+    }
+  }
+
+  // 3.6. 構造体プロジェクト変数の1段目数値メンバ初期値（V2_VERSION >= 5）
+  const structInitEntries: { varIdx: number; fields: { fieldIdx: number; value: number }[] }[] = [];
+  for (let vi = 0; vi < project.variables.length; vi++) {
+    const v = project.variables[vi];
+    if (!v || v.varType !== 'struct' || !v.structId || !v.initialFields) continue;
+    const stDef = structs.find((s) => s.id === v.structId);
+    if (!stDef) continue;
+    const fEntries: { fieldIdx: number; value: number }[] = [];
+    for (let fi = 0; fi < stDef.fields.length; fi++) {
+      const f = stDef.fields[fi];
+      if (!f || f.varType !== 'scalar') continue;
+      const val = v.initialFields[f.id];
+      if (typeof val === 'number' && Number.isFinite(val) && !Object.is(val, 0)) {
+        fEntries.push({ fieldIdx: fi, value: val });
+      }
+    }
+    if (fEntries.length > 0) {
+      structInitEntries.push({ varIdx: vi, fields: fEntries });
+    }
+  }
+  w.writeVarint(structInitEntries.length);
+  for (const entry of structInitEntries) {
+    w.writeVarint(entry.varIdx);
+    w.writeVarint(entry.fields.length);
+    for (const fe of entry.fields) {
+      w.writeVarint(fe.fieldIdx);
+      const isNegZero = Object.is(fe.value, -0);
+      const isSafeZigzag =
+        Number.isInteger(fe.value) &&
+        !isNegZero &&
+        Math.abs(fe.value) <= MAX_ZIGZAG_ABS;
+      const isF32 = !isSafeZigzag && Object.is(Math.fround(fe.value), fe.value);
+      if (isSafeZigzag) {
+        w.writeByte(0);
+        w.writeZigzag(fe.value);
+      } else if (isF32) {
+        w.writeByte(1);
+        w.writeFloat32(fe.value);
+      } else {
+        w.writeByte(2);
+        w.writeFloat64(fe.value);
+      }
+    }
+  }
+
+  // 3.7. 列挙型の定義テーブル（V2_VERSION >= 6）
+  const enums = project.enums ?? [];
+  const enumIndexMap = new Map<string, number>();
+  const enumMemberLocMap = new Map<string, readonly [number, number]>();
+  w.writeVarint(enums.length);
+  for (let ei = 0; ei < enums.length; ei++) {
+    const en = enums[ei];
+    if (!en) continue;
+    enumIndexMap.set(en.id, ei);
+    w.writeString(en.name);
+    w.writeVarint(en.members.length);
+    for (let mi = 0; mi < en.members.length; mi++) {
+      const m = en.members[mi];
+      if (!m) continue;
+      enumMemberLocMap.set(`${en.id}.${m.id}`, [ei, mi]);
+      w.writeString(m.name);
+      const isNegZero = Object.is(m.value, -0);
+      const isSafeZigzag =
+        Number.isInteger(m.value) &&
+        !isNegZero &&
+        Math.abs(m.value) <= MAX_ZIGZAG_ABS;
+      const isF32 = !isSafeZigzag && Object.is(Math.fround(m.value), m.value);
+      if (isSafeZigzag) {
+        w.writeByte(0);
+        w.writeZigzag(m.value);
+      } else if (isF32) {
+        w.writeByte(1);
+        w.writeFloat32(m.value);
+      } else {
+        w.writeByte(2);
+        w.writeFloat64(m.value);
+      }
+    }
+  }
+  const encodeEnumIdx = (eid: string | undefined): number => {
+    if (!eid) return 0;
+    const idx = enumIndexMap.get(eid);
+    return idx !== undefined ? idx + 1 : 0;
+  };
+
+  // 3.8. 変数・構造体メンバの enumId マッピング（V2_VERSION >= 6）
+  const varEnumLinks: [number, number][] = [];
+  for (let vi = 0; vi < project.variables.length; vi++) {
+    const v = project.variables[vi];
+    if (v?.enumId) {
+      const eIdx = encodeEnumIdx(v.enumId);
+      if (eIdx > 0) varEnumLinks.push([vi, eIdx]);
+    }
+  }
+  w.writeVarint(varEnumLinks.length);
+  for (const [vi, eIdx] of varEnumLinks) {
+    w.writeVarint(vi);
+    w.writeVarint(eIdx);
+  }
+  const fieldEnumLinks: [number, number, number][] = [];
+  for (let si = 0; si < structs.length; si++) {
+    const st = structs[si];
+    if (!st) continue;
+    for (let fi = 0; fi < st.fields.length; fi++) {
+      const f = st.fields[fi];
+      if (f?.enumId) {
+        const eIdx = encodeEnumIdx(f.enumId);
+        if (eIdx > 0) fieldEnumLinks.push([si, fi, eIdx]);
+      }
+    }
+  }
+  w.writeVarint(fieldEnumLinks.length);
+  for (const [si, fi, eIdx] of fieldEnumLinks) {
+    w.writeVarint(si);
+    w.writeVarint(fi);
+    w.writeVarint(eIdx);
+  }
+
   const writeParamList = (list: readonly ParamDef[]): void => {
     if (list.length > MAX_PARAM_COUNT) throw new Error('Param count exceeded');
     w.writeVarint(list.length);
     for (const p of list) {
       w.writeByte(encodeVarTypeByte(p.varType));
       w.writeString(p.name);
+      if (p.varType === 'struct' || p.varType === 'array1d' || p.varType === 'array2d') {
+        w.writeVarint(encodeStructIdx(p.structId));
+      }
+      if (p.varType === 'enum' || p.varType === 'array1d' || p.varType === 'array2d') {
+        w.writeVarint(encodeEnumIdx(p.enumId));
+      }
     }
   };
 
@@ -1301,6 +1475,51 @@ export function packProjectV2(project: Project): Uint8Array {
       }
       case 'Variable': {
         const varId = arg[1];
+        const parsedEnumRef = parseEnumMemberRef(varId);
+        if (parsedEnumRef) {
+          const loc = enumMemberLocMap.get(`${parsedEnumRef.enumId}.${parsedEnumRef.memberId}`);
+          if (!loc) throw new Error(`Unknown enum member: ${varId}`);
+          w.writeByte(V2_ARG_ENUM_MEMBER);
+          w.writeVarint(loc[0]);
+          w.writeVarint(loc[1]);
+          return;
+        }
+        if (varId.includes('.')) {
+          const parts = varId.split('.');
+          const rootId = parts[0] ?? '';
+          const fieldParts = parts.slice(1);
+          const locs = fieldParts.map((fid) => {
+            const loc = fieldLocMap.get(fid);
+            if (!loc) throw new Error(`Unknown struct field: ${fid}`);
+            return loc;
+          });
+          w.writeByte(V2_ARG_STRUCT_PATH);
+          const rlIdx = scopedLocalMap.get(rootId);
+          if (rlIdx !== undefined) {
+            w.writeByte(V2_ARG_LOCAL);
+            w.writeVarint(rlIdx);
+          } else {
+            const rgIdx = globalIndexMap.get(rootId);
+            if (rgIdx !== undefined) {
+              w.writeByte(V2_ARG_GLOBAL);
+              w.writeVarint(rgIdx);
+            } else {
+              const rblIdx = V2_BUILTIN_LOCALS.indexOf(rootId);
+              if (rblIdx >= 0) {
+                w.writeByte(V2_ARG_BUILTIN_LOCAL);
+                w.writeByte(rblIdx);
+              } else {
+                throw new Error(`Unknown variable reference: ${rootId}`);
+              }
+            }
+          }
+          w.writeVarint(locs.length);
+          for (const [si, fi] of locs) {
+            w.writeVarint(si);
+            w.writeVarint(fi);
+          }
+          return;
+        }
         const lIdx = scopedLocalMap.get(varId);
         if (lIdx !== undefined) {
           w.writeByte(V2_ARG_LOCAL);
@@ -1452,7 +1671,21 @@ export function packProjectV2(project: Project): Uint8Array {
 
       const argLocalMap = node.commandId === 'loop' ? childLocalMap : scopedLocalMap;
       for (let i = 0; i < totalArgs; i++) {
-        writeArgV2(node.arguments[i] ?? null, argLocalMap);
+        const a = node.arguments[i] ?? null;
+        if (node.commandId === 'array_sort' && i === 2 && a && a[0] === 'String' && a[1].trim().length > 0) {
+          const fieldParts = a[1].split('.');
+          const locs = fieldParts.map((fid) => fieldLocMap.get(fid));
+          if (locs.every((l): l is readonly [number, number] => l !== undefined)) {
+            w.writeByte(V2_ARG_STRUCT_KEY);
+            w.writeVarint(locs.length);
+            for (const [si, fi] of locs) {
+              w.writeVarint(si);
+              w.writeVarint(fi);
+            }
+            continue;
+          }
+        }
+        writeArgV2(a, argLocalMap);
       }
 
       if (hasExtra && node.commandId !== 'loop') {
@@ -1520,21 +1753,27 @@ export function packProjectV2(project: Project): Uint8Array {
 export function unpackProjectV2(bytes: Uint8Array): Project | null {
   try {
     const r = new BinaryReader(bytes);
-    if (r.readByte() !== V2_VERSION) return null;
+    const ver = r.readByte();
+    if (ver !== 3 && ver !== V2_VERSION) return null;
+    const hasStructSupport = ver >= 4;
+    const hasStructInitialFields = ver >= 5;
+    const hasEnumSupport = ver >= 6;
 
     // 1. 変数一覧
     const varCount = r.readVarint();
     if (varCount > MAX_VAR_COUNT) return null;
     const variables: Variable[] = [];
     const varIds: string[] = [];
+    const varStructIndices: (number | undefined)[] = [];
     for (let i = 0; i < varCount; i++) {
       const flags = r.readByte();
       const readOnly = (flags & 1) !== 0;
       const isZero = (flags & 2) !== 0;
       const isInt = (flags & 4) !== 0;
       const isFloat32 = (flags & 8) !== 0;
+      const vtBits = flags & (hasEnumSupport ? 112 : 48);
       const varType: VarType | undefined =
-        (flags & 16) !== 0 ? 'array1d' : (flags & 32) !== 0 ? 'array2d' : undefined;
+        vtBits === 16 ? 'array1d' : vtBits === 32 ? 'array2d' : vtBits === 48 ? 'struct' : vtBits === 64 ? 'enum' : undefined;
       const name = r.readString();
       const initial = isZero
         ? 0
@@ -1546,6 +1785,11 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
       const initialLength = varType === 'array1d' ? r.readVarint() : undefined;
       const initialRows = varType === 'array2d' ? r.readVarint() : undefined;
       const initialCols = varType === 'array2d' ? r.readVarint() : undefined;
+      let rawStructIdx: number | undefined;
+      if (hasStructSupport && (varType === 'array1d' || varType === 'array2d' || varType === 'struct')) {
+        rawStructIdx = r.readVarint();
+      }
+      varStructIndices.push(rawStructIdx);
       const id = `v${i}_${generateId().slice(0, 4)}`;
       varIds.push(id);
       variables.push({
@@ -1589,6 +1833,159 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
       sprites.push({ id: spId, name, pixels });
     }
 
+    // 3.5. 構造体の定義テーブル（ver >= 4）
+    const structs: StructDef[] = [];
+    const structIds: string[] = [];
+    if (hasStructSupport) {
+      const stCount = r.readVarint();
+      if (stCount > 256) return null;
+      const rawStructFields: { name: string; varType: VarType; rawStructIdx: number; initialLength?: number; initialRows?: number; initialCols?: number }[][] = [];
+      const structNames: string[] = [];
+      for (let si = 0; si < stCount; si++) {
+        structIds.push(`st_${si}_${generateId().slice(0, 4)}`);
+        structNames.push(r.readString());
+        const fCount = r.readVarint();
+        if (fCount > 256) return null;
+        const fieldsRaw: { name: string; varType: VarType; rawStructIdx: number; initialLength?: number; initialRows?: number; initialCols?: number }[] = [];
+        for (let fi = 0; fi < fCount; fi++) {
+          const fvt = decodeVarTypeByte(r.readByte()) ?? 'scalar';
+          const fname = r.readString();
+          const rawSid = (fvt === 'struct' || fvt === 'array1d' || fvt === 'array2d') ? r.readVarint() : 0;
+          const initialLength = fvt === 'array1d' ? r.readVarint() : undefined;
+          const initialRows = fvt === 'array2d' ? r.readVarint() : undefined;
+          const initialCols = fvt === 'array2d' ? r.readVarint() : undefined;
+          fieldsRaw.push({
+            name: fname,
+            varType: fvt,
+            rawStructIdx: rawSid,
+            ...(initialLength !== undefined ? { initialLength } : {}),
+            ...(initialRows !== undefined ? { initialRows } : {}),
+            ...(initialCols !== undefined ? { initialCols } : {}),
+          });
+        }
+        rawStructFields.push(fieldsRaw);
+      }
+      for (let si = 0; si < stCount; si++) {
+        const fields: StructFieldDef[] = (rawStructFields[si] ?? []).map((rf, fi) => {
+          const mappedSid = rf.rawStructIdx > 0 ? structIds[rf.rawStructIdx - 1] : undefined;
+          return {
+            id: `sf_${si}_${fi}_${generateId().slice(0, 4)}`,
+            name: rf.name,
+            varType: rf.varType,
+            ...(mappedSid ? { structId: mappedSid } : {}),
+            ...(rf.initialLength !== undefined ? { initialLength: rf.initialLength } : {}),
+            ...(rf.initialRows !== undefined ? { initialRows: rf.initialRows } : {}),
+            ...(rf.initialCols !== undefined ? { initialCols: rf.initialCols } : {}),
+          };
+        });
+        structs.push({
+          id: structIds[si] as string,
+          name: structNames[si] ?? '',
+          fields,
+        });
+      }
+      for (let i = 0; i < variables.length; i++) {
+        const rIdx = varStructIndices[i];
+        if (rIdx !== undefined && rIdx > 0) {
+          const mappedSid = structIds[rIdx - 1];
+          const v = variables[i];
+          if (mappedSid && v) {
+            variables[i] = { ...v, structId: mappedSid };
+          }
+        }
+      }
+    }
+
+    // 3.6. 構造体プロジェクト変数の1段目数値メンバ初期値（ver >= 5）
+    if (hasStructInitialFields) {
+      const initEntryCount = r.readVarint();
+      if (initEntryCount > MAX_VAR_COUNT) return null;
+      for (let ei = 0; ei < initEntryCount; ei++) {
+        const vi = r.readVarint();
+        const fEntryCount = r.readVarint();
+        if (fEntryCount > 256) return null;
+        const v = variables[vi];
+        const stDef = v?.structId ? structs.find((s) => s.id === v.structId) : undefined;
+        const parsedFields: Record<string, number> = {};
+        for (let k = 0; k < fEntryCount; k++) {
+          const fi = r.readVarint();
+          const numKind = r.readByte();
+          const val =
+            numKind === 0
+              ? r.readZigzag()
+              : numKind === 1
+                ? r.readFloat32()
+                : r.readFloat64();
+          const f = stDef?.fields[fi];
+          if (f && f.varType === 'scalar' && Number.isFinite(val) && !Object.is(val, 0)) {
+            parsedFields[f.id] = val;
+          }
+        }
+        if (v && v.varType === 'struct' && Object.keys(parsedFields).length > 0) {
+          variables[vi] = { ...v, initialFields: parsedFields };
+        }
+      }
+    }
+
+    // 3.7. 列挙型の定義テーブル（ver >= 6）
+    const enums: EnumDef[] = [];
+    const enumIds: string[] = [];
+    if (hasEnumSupport) {
+      const enCount = r.readVarint();
+      if (enCount > 256) return null;
+      for (let ei = 0; ei < enCount; ei++) {
+        const eId = `en_${ei}_${generateId().slice(0, 4)}`;
+        enumIds.push(eId);
+        const eName = r.readString();
+        const mCount = r.readVarint();
+        if (mCount > 256) return null;
+        const members: EnumMemberDef[] = [];
+        for (let mi = 0; mi < mCount; mi++) {
+          const mName = r.readString();
+          const numKind = r.readByte();
+          const value =
+            numKind === 0
+              ? r.readZigzag()
+              : numKind === 1
+                ? r.readFloat32()
+                : r.readFloat64();
+          members.push({
+            id: `em_${ei}_${mi}_${generateId().slice(0, 4)}`,
+            name: mName,
+            value: Number.isFinite(value) ? value : 0,
+          });
+        }
+        enums.push({ id: eId, name: eName, members });
+      }
+      // 3.8. 変数・構造体メンバの enumId マッピング
+      const varEnumCount = r.readVarint();
+      if (varEnumCount > MAX_VAR_COUNT) return null;
+      for (let k = 0; k < varEnumCount; k++) {
+        const vi = r.readVarint();
+        const eIdx = r.readVarint();
+        const mappedEid = eIdx > 0 ? enumIds[eIdx - 1] : undefined;
+        const v = variables[vi];
+        if (v && mappedEid) {
+          variables[vi] = { ...v, enumId: mappedEid };
+        }
+      }
+      const fieldEnumCount = r.readVarint();
+      if (fieldEnumCount > 4096) return null;
+      for (let k = 0; k < fieldEnumCount; k++) {
+        const si = r.readVarint();
+        const fi = r.readVarint();
+        const eIdx = r.readVarint();
+        const mappedEid = eIdx > 0 ? enumIds[eIdx - 1] : undefined;
+        const st = structs[si];
+        if (st && mappedEid && st.fields[fi]) {
+          const nextFields = st.fields.map((f, idx) =>
+            idx === fi ? { ...f, enumId: mappedEid } : f,
+          );
+          structs[si] = { ...st, fields: nextFields };
+        }
+      }
+    }
+
     const readParamList = (): ParamDef[] => {
       const cnt = r.readVarint();
       if (cnt > MAX_PARAM_COUNT) throw new Error('Param count exceeded');
@@ -1596,10 +1993,22 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
       for (let i = 0; i < cnt; i++) {
         const varType = decodeVarTypeByte(r.readByte());
         const name = r.readString();
+        let mappedSid: string | undefined;
+        let mappedEid: string | undefined;
+        if (hasStructSupport && (varType === 'struct' || varType === 'array1d' || varType === 'array2d')) {
+          const rawSid = r.readVarint();
+          mappedSid = rawSid > 0 ? structIds[rawSid - 1] : undefined;
+        }
+        if (hasEnumSupport && (varType === 'enum' || varType === 'array1d' || varType === 'array2d')) {
+          const rawEid = r.readVarint();
+          mappedEid = rawEid > 0 ? enumIds[rawEid - 1] : undefined;
+        }
         list.push({
           id: `lp_${generateId().slice(0, 6)}`,
           name,
           ...(varType ? { varType } : {}),
+          ...(mappedSid ? { structId: mappedSid } : {}),
+          ...(mappedEid ? { enumId: mappedEid } : {}),
           allowedTypes: ['Number', 'Variable'],
         });
       }
@@ -1621,6 +2030,49 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
           return ['Number', r.readFloat32()];
         case V2_ARG_NUM_F64:
           return ['Number', r.readFloat64()];
+        case V2_ARG_STRUCT_PATH: {
+          const rootTag = r.readByte();
+          let rootId: string | undefined;
+          if (rootTag === V2_ARG_GLOBAL) {
+            rootId = varIds[r.readVarint()];
+          } else if (rootTag === V2_ARG_LOCAL) {
+            rootId = scopedLocalIds[r.readVarint()];
+          } else if (rootTag === V2_ARG_BUILTIN_LOCAL) {
+            rootId = V2_BUILTIN_LOCALS[r.readByte()];
+          }
+          const pathLen = r.readVarint();
+          if (!rootId || pathLen > 32) return null;
+          const fids: string[] = [];
+          for (let pi = 0; pi < pathLen; pi++) {
+            const si = r.readVarint();
+            const fi = r.readVarint();
+            const fid = structs[si]?.fields[fi]?.id;
+            if (!fid) return null;
+            fids.push(fid);
+          }
+          return ['Variable', [rootId, ...fids].join('.')];
+        }
+        case V2_ARG_ENUM_MEMBER: {
+          const ei = r.readVarint();
+          const mi = r.readVarint();
+          const en = enums[ei];
+          const mem = en?.members[mi];
+          if (!en || !mem) return null;
+          return ['Variable', formatEnumMemberRef(en.id, mem.id)];
+        }
+        case V2_ARG_STRUCT_KEY: {
+          const pathLen = r.readVarint();
+          if (pathLen > 32) return null;
+          const fids: string[] = [];
+          for (let pi = 0; pi < pathLen; pi++) {
+            const si = r.readVarint();
+            const fi = r.readVarint();
+            const fid = structs[si]?.fields[fi]?.id;
+            if (!fid) return null;
+            fids.push(fid);
+          }
+          return ['String', fids.join('.')];
+        }
         case V2_ARG_GLOBAL: {
           const gIdx = r.readVarint();
           const gId = varIds[gIdx];
@@ -1853,6 +2305,8 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
 
     return {
       version: 1,
+      ...(enums.length > 0 ? { enums } : {}),
+      ...(structs.length > 0 ? { structs } : {}),
       variables,
       sprites,
       commands,

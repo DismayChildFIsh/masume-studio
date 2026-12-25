@@ -12,6 +12,7 @@ import { ARRAY_COMMANDS } from './array-commands.js';
 import { EVENT_COMMANDS } from './event-commands.js';
 import { SPRITE_COMMANDS } from './sprite-commands.js';
 import { CALC_AND_CONTROL_COMMANDS } from './calc-control.js';
+import { resolveVarRef } from '../../domain/tree-ops.js';
 
 /** コマンド配置時の階層コンテキスト */
 export interface PlacementContext {
@@ -124,6 +125,8 @@ class CommandRegistryImpl {
                 ? (['Number', 'Variable'] as const)
                 : (['Variable'] as const),
             allowedVarTypes: [vt],
+            ...(r.structId ? { requiredStructId: r.structId } : {}),
+            ...(r.enumId ? { requiredEnumId: r.enumId } : {}),
           };
         });
       }
@@ -137,43 +140,26 @@ class CommandRegistryImpl {
       }));
     }
 
+    const searchAncestors = ancestors ?? (enclosingDefine ? [enclosingDefine] : []);
+
     if (node.commandId === 'assignment') {
       const targetArg = node.arguments[0];
       let targetVarType: VarType = 'scalar';
+      let targetStructId: string | undefined;
+      let targetEnumId: string | undefined;
       if (targetArg && targetArg[0] === 'Variable') {
-        const varId = targetArg[1];
-        const searchAncestors = ancestors ?? (enclosingDefine ? [enclosingDefine] : []);
-        let found = false;
-        for (let i = searchAncestors.length - 1; i >= 0 && !found; i--) {
-          const anc = searchAncestors[i];
-          if (!anc) continue;
-          for (const lv of anc.localVars ?? []) {
-            if (lv.id === varId) {
-              targetVarType = lv.varType ?? 'scalar';
-              found = true;
-              break;
-            }
-          }
-          if (!found && anc.commandId === 'define') {
-            for (const p of anc.params ?? []) {
-              if (p.id === varId) {
-                targetVarType = p.varType ?? 'scalar';
-                found = true;
-                break;
-              }
-            }
-          }
-        }
-        if (!found) {
-          const gv = project.variables.find((v) => v.id === varId);
-          if (gv) targetVarType = gv.varType ?? 'scalar';
+        const resolved = resolveVarRef(project, searchAncestors, targetArg[1]);
+        if (resolved) {
+          targetVarType = resolved.varType;
+          targetStructId = resolved.structId;
+          targetEnumId = resolved.enumId;
         }
       }
       return [
         {
           name: '代入先',
           allowedTypes: ['Variable'],
-          allowedVarTypes: ['scalar', 'array1d', 'array2d'],
+          allowedVarTypes: ['scalar', 'array1d', 'array2d', 'struct', 'enum'],
           rejectReadOnly: true,
         },
         targetVarType === 'scalar'
@@ -186,8 +172,143 @@ class CommandRegistryImpl {
               name: '代入元',
               allowedTypes: ['Variable'],
               allowedVarTypes: [targetVarType],
+              ...(targetStructId ? { requiredStructId: targetStructId } : {}),
+              ...(targetEnumId ? { requiredEnumId: targetEnumId } : {}),
             },
       ];
+    }
+
+    if (node.commandId === 'if' || node.commandId === 'loop') {
+      const baseSpec = this.specMap.get(node.commandId);
+      if (baseSpec) {
+        const leftArg = node.arguments[0];
+        const leftRef =
+          leftArg && leftArg[0] === 'Variable'
+            ? resolveVarRef(project, searchAncestors, leftArg[1])
+            : null;
+        if (leftRef?.varType === 'enum' && leftRef.enumId) {
+          return baseSpec.params.map((p, idx) => {
+            if (idx === 0) {
+              return { ...p, allowedVarTypes: ['scalar', 'enum'] as const };
+            }
+            if (idx === 2) {
+              return {
+                ...p,
+                allowedTypes: ['Variable'] as const,
+                allowedVarTypes: ['enum'] as const,
+                requiredEnumId: leftRef.enumId,
+              };
+            }
+            return p;
+          });
+        }
+        return baseSpec.params.map((p, idx) =>
+          idx === 0
+            ? { ...p, allowedVarTypes: ['scalar', 'enum'] as const }
+            : p,
+        );
+      }
+    }
+
+    if (node.commandId === 'array_sort') {
+      const baseSpec = this.specMap.get('array_sort');
+      const arrArg = node.arguments[1];
+      const arrRef =
+        arrArg && arrArg[0] === 'Variable'
+          ? resolveVarRef(project, searchAncestors, arrArg[1])
+          : null;
+      if (baseSpec && arrRef?.varType === 'array1d' && arrRef.structId) {
+        return [
+          ...baseSpec.params,
+          {
+            name: '基準メンバ',
+            allowedTypes: ['String'],
+            sortKeyStructId: arrRef.structId,
+          },
+        ];
+      }
+      return baseSpec ? baseSpec.params : [];
+    }
+
+    if (
+      node.commandId === 'array_push' ||
+      node.commandId === 'array_unshift' ||
+      node.commandId === 'array_insert_at' ||
+      node.commandId === 'array_fill' ||
+      node.commandId === 'array_set_1d' ||
+      node.commandId === 'array_set_2d' ||
+      node.commandId === 'array_get_1d' ||
+      node.commandId === 'array_get_2d' ||
+      node.commandId === 'array_pop' ||
+      node.commandId === 'array_shift' ||
+      node.commandId === 'array_find_1d' ||
+      node.commandId === 'array_find_2d' ||
+      node.commandId === 'array_includes'
+    ) {
+      const baseSpec = this.specMap.get(node.commandId);
+      if (!baseSpec) return [];
+      const arrArgIndexMap: Readonly<Record<string, number>> = {
+        array_push: 0,
+        array_unshift: 0,
+        array_insert_at: 0,
+        array_fill: 0,
+        array_set_1d: 0,
+        array_set_2d: 0,
+        array_get_1d: 1,
+        array_get_2d: 1,
+        array_pop: 1,
+        array_shift: 1,
+        array_find_1d: 2,
+        array_find_2d: 3,
+        array_includes: 2,
+      };
+      const elemArgIndexMap: Readonly<Record<string, number>> = {
+        array_push: 1,
+        array_unshift: 1,
+        array_insert_at: 2,
+        array_fill: 1,
+        array_set_1d: 2,
+        array_set_2d: 3,
+        array_get_1d: 0,
+        array_get_2d: 0,
+        array_pop: 0,
+        array_shift: 0,
+        array_find_1d: 1,
+        array_find_2d: 2,
+        array_includes: 1,
+      };
+      const arrIdx = arrArgIndexMap[node.commandId] ?? 0;
+      const elemIdx = elemArgIndexMap[node.commandId] ?? 1;
+      const arrArg = node.arguments[arrIdx];
+      const arrRef =
+        arrArg && arrArg[0] === 'Variable'
+          ? resolveVarRef(project, searchAncestors, arrArg[1])
+          : null;
+      if (arrRef?.structId) {
+        return baseSpec.params.map((p, idx) =>
+          idx === elemIdx
+            ? {
+                ...p,
+                allowedTypes: ['Variable'] as const,
+                allowedVarTypes: ['struct'] as const,
+                requiredStructId: arrRef.structId,
+              }
+            : p,
+        );
+      }
+      if (arrRef?.enumId) {
+        return baseSpec.params.map((p, idx) =>
+          idx === elemIdx
+            ? {
+                ...p,
+                allowedTypes: ['Variable'] as const,
+                allowedVarTypes: ['enum'] as const,
+                requiredEnumId: arrRef.enumId,
+              }
+            : p,
+        );
+      }
+      return baseSpec.params;
     }
 
     if (this.isOriginalCallId(node.commandId)) {
@@ -202,6 +323,8 @@ class CommandRegistryImpl {
           name: p.name || '引数',
           allowedTypes: vt === 'scalar' ? (['Number', 'Variable'] as const) : (['Variable'] as const),
           allowedVarTypes: [vt],
+          ...(p.structId ? { requiredStructId: p.structId } : {}),
+          ...(p.enumId ? { requiredEnumId: p.enumId } : {}),
         };
       });
     }
@@ -233,6 +356,8 @@ class CommandRegistryImpl {
             name: p.name || '引数',
             allowedTypes: vt === 'scalar' ? (['Number', 'Variable'] as const) : (['Variable'] as const),
             allowedVarTypes: [vt],
+            ...(p.structId ? { requiredStructId: p.structId } : {}),
+            ...(p.enumId ? { requiredEnumId: p.enumId } : {}),
           };
         }),
         returnCount: cmd.returns
