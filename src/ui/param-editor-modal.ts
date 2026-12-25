@@ -1148,11 +1148,14 @@ export class ParamEditorModal {
             return true;
           });
 
-          const showEnumMembers = !opts.rejectReadOnly && allowedVarTypes.includes('enum') && Boolean(reqEid);
-          const matchingEnumDef = showEnumMembers ? enums.find((e) => e.id === reqEid) : undefined;
-          const enumMembers = matchingEnumDef?.members ?? [];
+          const showEnumMembers = !opts.rejectReadOnly && allowedVarTypes.includes('enum');
+          const matchingEnumDefs = showEnumMembers
+            ? (reqEid
+                ? enums.filter((e) => e.id === reqEid && e.members.length > 0)
+                : enums.filter((e) => e.members.length > 0))
+            : [];
 
-          if (candidates.length === 0 && enumMembers.length === 0) {
+          if (candidates.length === 0 && matchingEnumDefs.length === 0) {
             container.appendChild(
               el(
                 'div',
@@ -1196,7 +1199,7 @@ export class ParamEditorModal {
             }
           };
 
-          if (matchingEnumDef && enumMembers.length > 0) {
+          for (const matchingEnumDef of matchingEnumDefs) {
             const eName = matchingEnumDef.name.trim() || '列挙型';
             const isSelectedInEnum = curRef.startsWith(`enum::${matchingEnumDef.id}.`);
             container.appendChild(

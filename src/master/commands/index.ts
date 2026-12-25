@@ -144,12 +144,14 @@ class CommandRegistryImpl {
 
     if (node.commandId === 'assignment') {
       const targetArg = node.arguments[0];
+      let targetResolved = false;
       let targetVarType: VarType = 'scalar';
       let targetStructId: string | undefined;
       let targetEnumId: string | undefined;
       if (targetArg && targetArg[0] === 'Variable') {
         const resolved = resolveVarRef(project, searchAncestors, targetArg[1]);
         if (resolved) {
+          targetResolved = true;
           targetVarType = resolved.varType;
           targetStructId = resolved.structId;
           targetEnumId = resolved.enumId;
@@ -162,19 +164,25 @@ class CommandRegistryImpl {
           allowedVarTypes: ['scalar', 'array1d', 'array2d', 'struct', 'enum'],
           rejectReadOnly: true,
         },
-        targetVarType === 'scalar'
+        !targetResolved
           ? {
               name: '代入元',
               allowedTypes: ['Number', 'Variable'],
-              allowedVarTypes: ['scalar'],
+              allowedVarTypes: ['scalar', 'enum'],
             }
-          : {
-              name: '代入元',
-              allowedTypes: ['Variable'],
-              allowedVarTypes: [targetVarType],
-              ...(targetStructId ? { requiredStructId: targetStructId } : {}),
-              ...(targetEnumId ? { requiredEnumId: targetEnumId } : {}),
-            },
+          : targetVarType === 'scalar'
+            ? {
+                name: '代入元',
+                allowedTypes: ['Number', 'Variable'],
+                allowedVarTypes: ['scalar'],
+              }
+            : {
+                name: '代入元',
+                allowedTypes: ['Variable'],
+                allowedVarTypes: [targetVarType],
+                ...(targetStructId ? { requiredStructId: targetStructId } : {}),
+                ...(targetEnumId ? { requiredEnumId: targetEnumId } : {}),
+              },
       ];
     }
 
@@ -203,7 +211,7 @@ class CommandRegistryImpl {
           });
         }
         return baseSpec.params.map((p, idx) =>
-          idx === 0
+          idx === 0 || (!leftRef && idx === 2)
             ? { ...p, allowedVarTypes: ['scalar', 'enum'] as const }
             : p,
         );
