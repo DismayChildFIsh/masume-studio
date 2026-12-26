@@ -1836,6 +1836,54 @@ export class VariableManagerView {
         }
       });
       extraControls.push(sidSel);
+
+      const makeFieldSizeInput = (
+        value: number,
+        maxVal: number,
+        width: string,
+        onCommit: (safe: number) => void,
+      ): HTMLInputElement => {
+        const input = document.createElement('input');
+        input.type = 'number';
+        input.className = 'var-init-input';
+        input.min = '0';
+        input.max = String(maxVal);
+        input.step = '1';
+        input.value = String(value);
+        input.disabled = isCopyMode;
+        input.style.width = width;
+        input.style.minHeight = '34px';
+        input.style.padding = '4px 6px';
+        input.addEventListener('change', () => {
+          const parsed = Number(input.value);
+          const safe = Number.isFinite(parsed)
+            ? Math.max(0, Math.min(maxVal, Math.trunc(parsed)))
+            : 0;
+          input.value = String(safe);
+          onCommit(safe);
+        });
+        return input;
+      };
+
+      if (field.varType === 'array1d') {
+        extraControls.push(
+          el('span', { className: 'arg-label' }, '要素数:'),
+          makeFieldSizeInput(field.initialLength ?? 0, 1000, '60px', (safe) => {
+            this.updateStructField(st.id, field.id, { initialLength: safe });
+          }),
+        );
+      } else if (field.varType === 'array2d') {
+        extraControls.push(
+          el('span', { className: 'arg-label' }, '行数:'),
+          makeFieldSizeInput(field.initialRows ?? 0, 100, '52px', (safe) => {
+            this.updateStructField(st.id, field.id, { initialRows: safe });
+          }),
+          el('span', { className: 'arg-label' }, '列数:'),
+          makeFieldSizeInput(field.initialCols ?? 0, 100, '52px', (safe) => {
+            this.updateStructField(st.id, field.id, { initialCols: safe });
+          }),
+        );
+      }
     }
 
     return el(
