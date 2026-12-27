@@ -316,6 +316,16 @@ class CommandRegistryImpl {
             : p,
         );
       }
+      if (!arrRef) {
+        return baseSpec.params.map((p, idx) =>
+          idx === elemIdx
+            ? {
+                ...p,
+                allowedVarTypes: ['scalar', 'struct', 'enum'] as const,
+              }
+            : p,
+        );
+      }
       return baseSpec.params;
     }
 

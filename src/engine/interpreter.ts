@@ -534,6 +534,12 @@ export class CommandInterpreter {
         ctx.assignVar(targetId, res === 0 ? 0 : res);
         return;
       }
+      case 'enum_to_number': {
+        const targetId = this.requireVarIdArg(node.arguments[0] ?? null, node.id);
+        const val = this.evaluateNumberArg(node.arguments[1] ?? null, ctx, node.id);
+        ctx.assignVar(targetId, val);
+        return;
+      }
 
       // --- 配列 ---
       case 'array_init_1d': {

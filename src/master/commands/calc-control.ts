@@ -174,6 +174,18 @@ export const CALC_AND_CONTROL_COMMANDS: readonly CommandSpec[] = [
     description: '正なら 1、負なら -1、0 なら 0 を代入します（signと同じ）。',
   },
   {
+    id: 'enum_to_number',
+    category: 'calc',
+    name: '列挙型→数値',
+    placement: 'nested',
+    params: [
+      { name: '代入先', allowedTypes: ['Variable'], allowedVarTypes: ['scalar'], rejectReadOnly: true },
+      { name: '列挙型', allowedTypes: ['Variable'], allowedVarTypes: ['enum'] },
+    ],
+    slots: [],
+    description: '列挙型の変数またはメンバの値を数値として代入先へ格納します。',
+  },
+  {
     id: 'if',
     category: 'control',
     name: 'もし～ならば',

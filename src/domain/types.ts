@@ -147,6 +147,7 @@ export type BuiltinCommandId =
   | 'max'
   | 'clamp'
   | 'sign'
+  | 'enum_to_number'
   // 制御（9種）
   | 'if'
   | 'if_button'

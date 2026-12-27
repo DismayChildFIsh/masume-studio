@@ -92,6 +92,7 @@ const V2_BUILTIN_IDS: readonly BuiltinCommandId[] = [
   'array_slice', 'array_push', 'array_pop', 'array_unshift', 'array_shift', 'array_sort',
   'array_unique', 'array_reverse', 'array_remove_at', 'array_insert_at', 'array_fill', 'for_each',
   'define',
+  'enum_to_number',
 ];
 const V2_BUILTIN_INDEX_MAP = new Map<string, number>(
   V2_BUILTIN_IDS.map((id, idx) => [id, idx]),
