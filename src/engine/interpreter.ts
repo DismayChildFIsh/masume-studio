@@ -261,6 +261,9 @@ export class CommandInterpreter {
           const argVarId = this.requireVarIdArg(node.arguments[i] ?? null, node.id);
           const arr = ctx.resolveArray2D(argVarId, node.id);
           locals.set(pDef.id, cloneRuntimeValue(arr));
+        } else if (vt === 'struct') {
+          const argVarId = this.requireVarIdArg(node.arguments[i] ?? null, node.id);
+          locals.set(pDef.id, cloneRuntimeValue(ctx.resolveValue(argVarId)));
         } else {
           const val = this.evaluateNumberArg(node.arguments[i] ?? null, ctx, node.id);
           locals.set(pDef.id, val);
@@ -1032,7 +1035,12 @@ export class CommandInterpreter {
       const target = node.returnTargets?.[i];
       if (target) {
         const expectedType = returns?.[i]?.varType ?? 'scalar';
-        const fallback: RuntimeValue = expectedType === 'scalar' ? 0 : [];
+        const fallback: RuntimeValue =
+          expectedType === 'struct'
+            ? this.createDefaultStructValue(returns?.[i]?.structId)
+            : expectedType === 'array1d' || expectedType === 'array2d'
+              ? []
+              : 0;
         ctx.assignVar(target[1], returnVals[i] ?? fallback);
       }
     }
