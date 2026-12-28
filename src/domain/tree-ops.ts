@@ -799,19 +799,34 @@ export function cloneCommandsForPaste(
   const availableVars = getAvailableVariables(project, targetAncestors);
   const baseValidVarIds = new Set(availableVars.map((v) => v.id));
 
+  const isValidVarRef = (
+    ref: string,
+    validVarIds: ReadonlySet<string>,
+  ): boolean => {
+    if (ref.startsWith(ENUM_REF_PREFIX)) {
+      return resolveEnumMember(project.enums, ref) !== null;
+    }
+    if (validVarIds.has(ref)) return true;
+    const dotIdx = ref.indexOf('.');
+    if (dotIdx > 0) {
+      return validVarIds.has(ref.slice(0, dotIdx));
+    }
+    return false;
+  };
+
   const cloneRecursive = (
     node: CommandNode,
     validVarIds: ReadonlySet<string>,
   ): CommandNode => {
     const nextArgs = node.arguments.map((arg) => {
-      if (arg && arg[0] === 'Variable' && !validVarIds.has(arg[1])) {
+      if (arg && arg[0] === 'Variable' && !isValidVarRef(arg[1], validVarIds)) {
         return null;
       }
       return arg;
     });
 
     const nextReturnTargets = node.returnTargets?.map((rt) =>
-      rt && !validVarIds.has(rt[1]) ? null : rt,
+      rt && !isValidVarRef(rt[1], validVarIds) ? null : rt,
     );
 
     const childValidIds = new Set(validVarIds);
