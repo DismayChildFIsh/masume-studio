@@ -368,6 +368,13 @@ async function bootstrap(): Promise<void> {
           proceed,
         );
       },
+      onConfirmReturnHome: (proceed) => {
+        helpModal.openConfirm(
+          'ホームへ戻る',
+          '現在の編集内容は破棄されます。ホームへ戻りますか？',
+          proceed,
+        );
+      },
       onNotifyMessage: (title, message) => {
         helpModal.openMessage(title, message);
       },

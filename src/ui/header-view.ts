@@ -21,6 +21,7 @@ export interface HeaderViewCallbacks {
   readonly onToggleButtonNames: (show: boolean) => void;
   readonly onToggleVarTypeNames: (show: boolean) => void;
   readonly onConfirmNewProject: (proceed: () => void) => void;
+  readonly onConfirmReturnHome: (proceed: () => void) => void;
   readonly onNotifyMessage: (title: string, message: string) => void;
   readonly onOpenHelp: () => void;
 }
@@ -428,6 +429,21 @@ export class HeaderView {
         },
         el('span', undefined, '変数型を省略'),
         createToggleSwitch({ isOn: !this.showVarTypeNames }),
+      ),
+      el('div', { className: 'menu-divider' }),
+      el(
+        'button',
+        {
+          className: 'menu-item',
+          type: 'button',
+          onClick: () => {
+            this.closeMenu();
+            this.callbacks.onConfirmReturnHome(() => {
+              window.location.href = '../';
+            });
+          },
+        },
+        'ホームへ戻る',
       ),
     );
   }
