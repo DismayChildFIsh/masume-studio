@@ -99,6 +99,8 @@ const V2_BUILTIN_INDEX_MAP = new Map<string, number>(
 );
 const V2_CMD_UNKNOWN = V2_BUILTIN_IDS.length;
 const V2_CMD_ORIGINAL_BASE = V2_CMD_UNKNOWN + 1;
+/** ver <= 5 時代の組込コマンド数（enum_to_number 追加前） */
+const V2_BUILTIN_COUNT_LEGACY_V5 = 62;
 const V2_OPERATORS: readonly OperatorSymbol[] = ['+', '-', '*', '/', '%', '^'];
 const V2_SORT_ORDERS: readonly SortOrder[] = ['asc', 'desc'];
 const V2_BUILTIN_LOCALS: readonly string[] = ['X', 'Y', 'dt', 'it', 'item', 'index'];
@@ -1755,10 +1757,13 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
   try {
     const r = new BinaryReader(bytes);
     const ver = r.readByte();
-    if (ver !== 3 && ver !== V2_VERSION) return null;
+    if (ver !== 3 && ver !== 4 && ver !== 5 && ver !== V2_VERSION) return null;
     const hasStructSupport = ver >= 4;
     const hasStructInitialFields = ver >= 5;
     const hasEnumSupport = ver >= 6;
+    const builtinLen = hasEnumSupport ? V2_BUILTIN_IDS.length : V2_BUILTIN_COUNT_LEGACY_V5;
+    const cmdUnknownCode = builtinLen;
+    const cmdOriginalBase = cmdUnknownCode + 1;
 
     // 1. 変数一覧
     const varCount = r.readVarint();
@@ -2151,7 +2156,7 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
         let commandId: CommandId;
         let nodeId = generateId();
 
-        if (cmdCode < V2_BUILTIN_IDS.length) {
+        if (cmdCode < builtinLen) {
           const builtin = V2_BUILTIN_IDS[cmdCode];
           if (!builtin) throw new Error('Invalid builtin code');
           commandId = builtin;
@@ -2160,10 +2165,10 @@ export function unpackProjectV2(bytes: Uint8Array): Project | null {
             const assigned = defineIds[topDefineCursor++];
             if (assigned) nodeId = assigned;
           }
-        } else if (cmdCode === V2_CMD_UNKNOWN) {
+        } else if (cmdCode === cmdUnknownCode) {
           commandId = r.readString() as CommandId;
         } else {
-          const defIdx = cmdCode - V2_CMD_ORIGINAL_BASE;
+          const defIdx = cmdCode - cmdOriginalBase;
           const targetDefId = defineIds[defIdx];
           if (!targetDefId) throw new Error('Invalid define reference index');
           commandId = `original:${targetDefId}`;
