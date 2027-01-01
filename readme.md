@@ -69,4 +69,4 @@ GitHub リポジトリを Vercel にインポートすると、Vite プロジェ
 
 ## ライセンス
 
-[MIT License](https://www.google.com/search?q=./LICENSE)
+[MIT License](./LICENSE)
