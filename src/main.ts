@@ -294,6 +294,8 @@ async function bootstrap(): Promise<void> {
             name: `${retName}格納先`,
             allowedTypes: ['Variable'],
             allowedVarTypes: [retVarType],
+            ...(retDef?.structId ? { requiredStructId: retDef.structId } : {}),
+            ...(retDef?.enumId ? { requiredEnumId: retDef.enumId } : {}),
             rejectReadOnly: true,
           },
           currentValue: node.returnTargets?.[targetIndex] ?? null,
